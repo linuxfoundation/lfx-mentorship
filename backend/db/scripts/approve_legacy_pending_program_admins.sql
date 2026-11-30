@@ -2,8 +2,9 @@
 -- SPDX-License-Identifier: MIT
 
 -- One-time approval of the Program Admins the legacy platform left pending
--- (linuxfoundation/lfx-self-serve-ops#2105). It is safe to re-run: a second
--- run finds no pending admin and changes nothing.
+-- (linuxfoundation/lfx-self-serve-ops#2105). The transaction rolls back unless
+-- exactly 749 admins match, the count in prod on 2026-11-30, so a second run
+-- changes nothing.
 --
 -- Jobspring created every program's admin row as pending and read it back by
 -- that status. It approved the row only when a program was approved after
@@ -22,15 +23,20 @@
 --   psql "$PROD_DSN" -v ON_ERROR_STOP=1 -v apply=1 -f backend/db/scripts/approve_legacy_pending_program_admins.sql
 --
 -- In one transaction:
---   * Every pending program_admin row becomes approved.
+--   * Every pending program_admin row of a program with no approved Program
+--     Admin becomes approved. v2 creates admins approved, so these rows are
+--     the legacy ones; a program that already has an approved admin is left
+--     alone.
 --   * Each of their programs gets an outbox marker, so the relay republishes
 --     the program's access with the admin as a writer. Program search
 --     documents do not carry admins, so none is rewritten.
 --
 -- Plain SQL because the API approves a member one call at a time, and only for
--- someone who already manages the program. An admin whose user has no LF
--- username raises an exception and nothing is changed: the relay could not
--- publish that program's access.
+-- someone who already manages the program. The relay rebuilds a program's
+-- whole access from its approved members, so a program with no LF project, or
+-- with an approved member whose user has no LF username, raises an exception
+-- and nothing is changed: its access could not be published, and a later run
+-- would no longer find its admin.
 
 BEGIN;
 SET LOCAL search_path TO mentorship;
@@ -44,9 +50,13 @@ LOCK TABLE program_members IN EXCLUSIVE MODE;
 
 \echo 'pending Program Admins:'
 CREATE TEMP TABLE pending_admins ON COMMIT DROP AS
-SELECT id, program_id, user_id
-FROM program_members
-WHERE member_type = 'program_admin' AND status = 'pending';
+SELECT pm.id, pm.program_id, pm.user_id
+FROM program_members pm
+WHERE pm.member_type = 'program_admin' AND pm.status = 'pending'
+  AND NOT EXISTS (
+    SELECT 1 FROM program_members a
+    WHERE a.program_id = pm.program_id AND a.member_type = 'program_admin' AND a.status = 'approved'
+  );
 
 \echo 'by program status:'
 SELECT p.status AS program_status, count(*) AS admins
@@ -58,12 +68,24 @@ ORDER BY p.status;
 DO $$
 DECLARE n int;
 BEGIN
+  SELECT count(*) INTO n FROM pending_admins;
+  IF n <> 749 THEN
+    RAISE EXCEPTION 'expected 749 pending Program Admins, found %; nothing was changed', n;
+  END IF;
+
+  -- The members checked are those approved once the update below runs.
   SELECT count(*) INTO n
-  FROM pending_admins a
-  LEFT JOIN users u ON u.id = a.user_id
-  WHERE NULLIF(u.lfid, '') IS NULL;
+  FROM programs p
+  WHERE p.id IN (SELECT program_id FROM pending_admins)
+    AND (NULLIF(p.lf_project_uid, '') IS NULL OR EXISTS (
+      SELECT 1 FROM program_members m
+      LEFT JOIN users u ON u.id = m.user_id
+      WHERE m.program_id = p.id
+        AND (m.status = 'approved' OR m.id IN (SELECT id FROM pending_admins))
+        AND NULLIF(u.lfid, '') IS NULL
+    ));
   IF n <> 0 THEN
-    RAISE EXCEPTION '% pending Program Admins have no LF username; nothing was changed', n;
+    RAISE EXCEPTION '% programs have no LF project or a member with no LF username; nothing was changed', n;
   END IF;
 END $$;
 
