@@ -1547,9 +1547,11 @@ or `withdrawn` members.
 
 #### `POST /v1/programs/{id}/members` 🔒
 
-Add a member to a program.
+Add a member to a program. The caller must be an active Program Admin of the
+program (`403` otherwise). The server sets the new row's status, so a `status`
+in the body is a `400`: a mentor is always invited and accepts for themselves.
 
-**Invitation flow** (`member_type = "mentor"`, no status supplied):
+**Invitation flow** (`member_type = "mentor"`):
 - Record is created with `status = "invited"`.
 - A signed invite token is generated and dispatched via `NotifyMentorInvited`.
 - If the user already has a mentor row on the program that is `invited`,
@@ -1572,11 +1574,8 @@ Add a member to a program.
 - Such a row is only ever `invited` or `declined` (a database check enforces it),
   so it has no OpenFGA relation and is not indexed.
 
-**Self-request flow** (`member_type = "mentor"`, `status = "requested"` explicitly supplied):
-- Record is created with `status = "requested"`.
-- No invite email is sent: `NotifyMentorInvited` fires only for `invited` rows.
-  Mentors requesting for themselves should use
-  `POST /v1/me/program-memberships`.
+A mentor asking to join a program does so through
+`POST /v1/me/program-memberships`, not this route.
 
 **Program Admin flow** (`member_type = "program_admin"`):
 - Record is created with `status = "approved"`.
@@ -1586,7 +1585,6 @@ Add a member to a program.
 {
   "lfid":        "alice",      // or "user_id": "uuid", or only "email"; surrounding whitespace is trimmed
   "member_type": "mentor",     // required; "program_admin" | "mentor"
-  "status":      "requested",  // optional; if omitted, defaults per member_type above
   "email":       "mentor@example.com"
 }
 ```
@@ -1603,7 +1601,7 @@ auth-service (LFID, name, avatar and primary email), the invite email goes to
 that primary email, and their first sign-in updates that same row.
 
 **Response** `201` → `<ProgramMember>` (the existing row when a mentor is invited again)  
-**Errors** `400`, `404` (program not found), `409` (the user already has a row of this `member_type` on the program that cannot be invited again: any program admin row, or a mentor row that is `approved`, `requested` or `pending`), `422` (no LF account has that `lfid`, or that `email` for a `program_admin`, or another Mentorship user already holds the account's primary email), `503` (auth-service is unreachable when it is needed)
+**Errors** `400` (including a `status` in the body), `403` (the caller is not an active Program Admin of the program), `404` (program not found), `409` (the user already has a row of this `member_type` on the program that cannot be invited again: any program admin row, or a mentor row that is `approved`, `requested` or `pending`), `422` (no LF account has that `lfid`, or that `email` for a `program_admin`, or another Mentorship user already holds the account's primary email), `503` (auth-service is unreachable when it is needed)
 
 ---
 
@@ -1646,8 +1644,11 @@ admin approves a request (`approved`), declines it (`declined`), or deletes it.
 This endpoint therefore refuses `requested`/`pending` → `withdrawn` and
 `withdrawn` → `requested` with `409`.
 
-An email invitation (a mentor row with no `user_id`) can only be revoked
-(`invited → declined`); only its invitee can accept it, so any other status is `409`.
+An invitation belongs to its invitee: only they accept it, through the accept
+routes. A program admin can only revoke it (`invited → declined`), so any other
+status for an `invited` row is `409`.
+
+An email invitation (a mentor row with no `user_id`) is revoked the same way.
 Its `email` cannot be changed either (`409`), alone or with `status`: the signed
 link was sent to that address and accept checks ownership of it. To invite
 another address, revoke the invitation and invite the new one.

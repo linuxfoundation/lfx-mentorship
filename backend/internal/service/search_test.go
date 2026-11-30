@@ -128,8 +128,8 @@ func TestProgramMemberService_Create_DropsLongDirectoryName(t *testing.T) {
 	}
 	users := &stubInviteeUsers{}
 	var captured models.ProgramMemberCreateInput
-	if _, err := newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{}).
-		Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{LFID: "ada", MemberType: models.MemberTypeMentor}); err != nil {
+	if _, err := createAsAdmin(newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{}),
+		models.ProgramMemberCreateInput{LFID: "ada", MemberType: models.MemberTypeMentor}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if users.upserted == nil || users.upserted.Name != nil || users.upserted.FamilyName != nil || users.upserted.GivenName == nil || *users.upserted.GivenName != "Ada" {
