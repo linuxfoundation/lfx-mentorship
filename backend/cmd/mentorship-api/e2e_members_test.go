@@ -373,6 +373,7 @@ func TestE2EMentorInvites(t *testing.T) {
 			{"malformed email", members, map[string]any{"email": "not an email", "member_type": "mentor"}, http.StatusBadRequest},
 			{"bad member type", members, map[string]any{"lfid": "admin", "member_type": "owner"}, http.StatusBadRequest},
 			{"bad status", members, map[string]any{"lfid": "admin", "member_type": "mentor", "status": "bogus"}, http.StatusBadRequest},
+			{"status set by the caller", members, map[string]any{"lfid": "admin", "member_type": "mentor", "status": "approved"}, http.StatusBadRequest},
 			{"unpublished program", "/programs/" + pending.ID + "/members", map[string]any{"lfid": "admin", "member_type": "mentor"}, http.StatusBadRequest},
 			{"unknown program", "/programs/00000000-0000-4000-8000-000000000000/members", map[string]any{"lfid": "admin", "member_type": "mentor"}, http.StatusNotFound},
 			{"email with no LF account, for a program admin", members, map[string]any{"email": "nobody@nowhere.example.org", "member_type": "program_admin"}, http.StatusUnprocessableEntity},
@@ -408,6 +409,11 @@ func TestE2EProgramMemberManagement(t *testing.T) {
 	admin.mustJSON(t, http.MethodPost, members, map[string]any{"user_id": mentor.ID, "member_type": "mentor"}, http.StatusCreated, &m)
 
 	t.Run("status lifecycle", func(t *testing.T) {
+		// Only the invitee accepts an invitation: an admin cannot move it on.
+		for _, to := range []string{"pending", "approved"} {
+			admin.call(t, http.MethodPatch, members+"/"+m.ID, map[string]any{"status": to}).expect(http.StatusConflict)
+		}
+		mentor.call(t, http.MethodPost, "/me/program-memberships/"+m.ID+"/accept", nil).expect(http.StatusNoContent)
 		for _, step := range []struct{ to, want string }{{"pending", "pending"}, {"approved", "approved"}, {"withdrawn", "withdrawn"}} {
 			admin.mustJSON(t, http.MethodPatch, members+"/"+m.ID, map[string]any{"status": step.to}, http.StatusOK, &m)
 			if m.Status != step.want {

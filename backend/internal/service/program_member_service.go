@@ -76,13 +76,13 @@ func (s *ProgramMemberService) assertActiveProgramAdmin(ctx context.Context, pro
 // to. A mentor's request is the mentor's to make or withdraw: an admin
 // approves, declines, or deletes it, so requested/pending → withdrawn and
 // withdrawn → requested are absent here and reachable only through
-// WithdrawMine and RequestMentorship. Declined and withdrawn have no admin
-// edge here, but inviting the mentor again through Create reopens them.
+// WithdrawMine and RequestMentorship. An invitation is the invitee's to accept,
+// through AcceptMineInvite or AcceptInvite, so an admin can only revoke it
+// (invited → declined). Declined and withdrawn have no admin edge here, but
+// inviting the mentor again through Create reopens them.
 var memberTransitions = map[models.ProgramMemberStatus]map[models.ProgramMemberStatus]bool{
 	models.ProgramMemberStatusInvited: {
-		models.ProgramMemberStatusApproved: true,
 		models.ProgramMemberStatusDeclined: true,
-		models.ProgramMemberStatusPending:  true,
 	},
 	models.ProgramMemberStatusRequested: {
 		models.ProgramMemberStatusApproved: true,
@@ -144,10 +144,11 @@ func (s *ProgramMemberService) ListMentorManagement(ctx context.Context, program
 	return s.repo.ListMentorManagement(ctx, programID, filter)
 }
 
-// Create validates input and adds a member to a program.
-// When member_type is "mentor" and no status is given, the member is created
-// with status "invited" and sent an invite token via the notifier. Inviting a
-// mentor whose invite is open, declined or withdrawn reuses their row.
+// Create validates input and adds a member to a program; the caller must be an
+// active Program Admin of it. A mentor is always created as "invited" and sent
+// an invite token via the notifier, and a Program Admin as "approved"; a status
+// in the input is rejected. Inviting a mentor whose invite is open, declined or
+// withdrawn reuses their row.
 func (s *ProgramMemberService) Create(ctx context.Context, programID string, input models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
 	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.Create")
 	defer span.End()
@@ -174,6 +175,15 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 	if !input.MemberType.IsValid() {
 		return nil, fmt.Errorf("%w: member_type must be program_admin or mentor", domain.ErrInvalidInput)
 	}
+	// The server sets the status: a mentor is invited and accepts for themselves,
+	// so a caller-chosen status would skip the mentor's consent.
+	if input.Status != nil {
+		return nil, fmt.Errorf("%w: status is set by the server", domain.ErrInvalidInput)
+	}
+
+	if err := s.assertActiveProgramAdmin(ctx, programID, input.ActorID); err != nil {
+		return nil, err
+	}
 
 	// FR-018 / FR-023: members may only be added to a published program.
 	prog, err := s.programRepo.GetByID(ctx, programID)
@@ -186,17 +196,13 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 	}
 
 	// Mentors are placed in 'invited' status and notified; program_admins are 'approved' immediately.
-	if input.Status == nil {
-		defaultStatus := models.ProgramMemberStatusApproved
-		if input.MemberType == models.MemberTypeMentor {
-			defaultStatus = models.ProgramMemberStatusInvited
-		}
-		input.Status = &defaultStatus
-	} else if !input.Status.IsValid() {
-		return nil, fmt.Errorf("%w: invalid member status %q", domain.ErrInvalidInput, *input.Status)
+	invite := input.MemberType == models.MemberTypeMentor
+	status := models.ProgramMemberStatusApproved
+	if invite {
+		status = models.ProgramMemberStatusInvited
 	}
+	input.Status = &status
 
-	invite := input.MemberType == models.MemberTypeMentor && *input.Status == models.ProgramMemberStatusInvited
 	if input.UserID == "" {
 		var user *models.User
 		if inviteeEmail != "" {
@@ -244,7 +250,6 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 		return nil, fmt.Errorf("create program member: %w", err)
 	}
 
-	// A mentor created as requested asked to join and must not be invited back.
 	if invite {
 		s.sendInvite(ctx, programID, input.UserID, input.ActorID)
 	}

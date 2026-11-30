@@ -47,7 +47,7 @@ func TestProgramMemberService_Create_EmailWithNoAccountBecomesEmailInvite(t *tes
 	var captured models.ProgramMemberCreateInput
 	n := &stubNotifier{}
 	users := &stubInviteeUsers{}
-	m, err := newInviteSvc(users, newDirectory(), capturingMemberRepo(&captured), n).Create(context.Background(), "prog-1",
+	m, err := createAsAdmin(newInviteSvc(users, newDirectory(), capturingMemberRepo(&captured), n),
 		models.ProgramMemberCreateInput{Email: ptr(" " + emailInviteAddress + " "), MemberType: models.MemberTypeMentor, ActorID: "admin-1"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -69,7 +69,7 @@ func TestProgramMemberService_Create_EmailWithNoAccountStaysIneligibleForAdmins(
 		created = true
 		return &models.ProgramMember{}, nil
 	}}
-	_, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}).Create(context.Background(), "prog-1",
+	_, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}),
 		models.ProgramMemberCreateInput{Email: ptr(emailInviteAddress), MemberType: models.MemberTypeProgramAdmin})
 	if !errors.Is(err, domain.ErrIneligible) || created {
 		t.Errorf("err = %v, created = %v; want ErrIneligible and no member", err, created)
@@ -104,7 +104,7 @@ func TestProgramMemberService_Create_EmailInviteAgain(t *testing.T) {
 				return &models.ProgramMember{}, nil
 			},
 		}
-		m, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, n).Create(context.Background(), "prog-1",
+		m, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, n),
 			models.ProgramMemberCreateInput{Email: ptr(emailInviteAddress), MemberType: models.MemberTypeMentor})
 		if err != nil || created {
 			t.Fatalf("%s: err = %v, created = %v; want the existing row reused", name, err, created)
@@ -133,7 +133,7 @@ func TestProgramMemberService_Create_AccountInviteDropsStaleEmailInvite(t *testi
 		deleted = id
 		return nil
 	}
-	_, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}).Create(context.Background(), "prog-1",
+	_, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}),
 		models.ProgramMemberCreateInput{Email: ptr("mentor@example.org"), MemberType: models.MemberTypeMentor})
 	if err != nil || captured.UserID != "mentor-1" {
 		t.Fatalf("err = %v, user_id = %q; want the account invited", err, captured.UserID)
@@ -170,7 +170,7 @@ func TestProgramMemberService_Create_AccountInviteFailureKeepsEmailInvite(t *tes
 			return nil
 		}
 		setup(memberRepo)
-		_, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}).Create(context.Background(), "prog-1",
+		_, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}),
 			models.ProgramMemberCreateInput{Email: ptr("mentor@example.org"), MemberType: models.MemberTypeMentor})
 		if err == nil {
 			t.Errorf("%s: err = nil; want the account invitation to fail", name)
@@ -187,7 +187,7 @@ func TestProgramMemberService_Create_AccountInviteIgnoresEmailInviteClaimedMeanw
 		return emailInviteRow(models.ProgramMemberStatusInvited), nil
 	}
 	memberRepo.deleteEmailInvite = func(context.Context, string) error { return domain.ErrProgramMemberNotFound }
-	_, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}).Create(context.Background(), "prog-1",
+	_, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, &stubNotifier{}),
 		models.ProgramMemberCreateInput{Email: ptr("mentor@example.org"), MemberType: models.MemberTypeMentor})
 	if err != nil || captured.UserID != "mentor-1" {
 		t.Fatalf("err = %v, user_id = %q; want the account invited", err, captured.UserID)
@@ -216,7 +216,7 @@ func TestProgramMemberService_Create_ReinviteDropsStaleEmailInvite(t *testing.T)
 				return &models.ProgramMember{}, nil
 			},
 		}
-		m, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, n).Create(context.Background(), "prog-1",
+		m, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, n),
 			models.ProgramMemberCreateInput{Email: ptr("mentor@example.org"), MemberType: models.MemberTypeMentor})
 		if err != nil || m.ID != "mentor-row" || m.Status == nil || *m.Status != models.ProgramMemberStatusInvited {
 			t.Fatalf("%s: member = %+v, err = %v; want the mentor row invited again", status, m, err)
@@ -235,8 +235,8 @@ func TestProgramMemberService_Create_ReinviteDropsStaleEmailInvite(t *testing.T)
 func TestProgramMemberService_Create_EmailInviteWithoutSecretSendsNothing(t *testing.T) {
 	var captured models.ProgramMemberCreateInput
 	n := &stubNotifier{}
-	svc := service.NewProgramMemberService(capturingMemberRepo(&captured), publishedProgRepo(), &stubInviteeUsers{}, newDirectory(), n, "")
-	if _, err := svc.Create(context.Background(), "prog-1",
+	svc := service.NewProgramMemberService(asActingAdmin(capturingMemberRepo(&captured)), publishedProgRepo(), &stubInviteeUsers{}, newDirectory(), n, "")
+	if _, err := createAsAdmin(svc,
 		models.ProgramMemberCreateInput{Email: ptr(emailInviteAddress), MemberType: models.MemberTypeMentor}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestProgramMemberService_Create_EmailInviteWriteErrors(t *testing.T) {
 		memberRepo := &stubMemberRepo{}
 		tc.setup(memberRepo)
 		n := &stubNotifier{}
-		_, err := newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, n).Create(context.Background(), "prog-1",
+		_, err := createAsAdmin(newInviteSvc(&stubInviteeUsers{}, newDirectory(), memberRepo, n),
 			models.ProgramMemberCreateInput{Email: ptr(emailInviteAddress), MemberType: models.MemberTypeMentor})
 		if !errors.Is(err, tc.want) || len(n.emailInvites) != 0 {
 			t.Errorf("%s: err = %v, email invites = %v; want %v and no email", name, err, n.emailInvites, tc.want)

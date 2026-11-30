@@ -95,7 +95,7 @@ curl -s -X POST $BASE/programs/$PROGRAM_ID/terms $AUTH \
 
 ```bash
 curl -s -X POST $BASE/programs/$PROGRAM_ID/members $AUTH \
-  -d '{"user_id":"<mentor-user-id>","member_type":"mentor","status":"invited"}'
+  -d '{"user_id":"<mentor-user-id>","member_type":"mentor"}'
 # Expected: 201, "status":"invited"
 MEMBER_ID=<id from response>
 ```
@@ -115,8 +115,9 @@ curl -s $BASE/programs/$PROGRAM_ID/members | jq '.items[] | select(.id=="'$MEMBE
 ### 3c. Self-request flow
 
 ```bash
-curl -s -X POST $BASE/programs/$PROGRAM_ID/members $AUTH \
-  -d '{"user_id":"<another-mentor-id>","member_type":"mentor","status":"requested"}'
+# As the mentor: a request is the mentor's own, never an admin's
+curl -s -X POST $BASE/me/program-memberships $MENTOR_AUTH \
+  -d '{"program_id":"'$PROGRAM_ID'"}'
 # Expected: 201, "status":"requested"
 
 # Program Admin approves
