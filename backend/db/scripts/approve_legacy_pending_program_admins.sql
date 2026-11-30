@@ -3,8 +3,8 @@
 
 -- One-time approval of the Program Admins the legacy platform left pending
 -- (linuxfoundation/lfx-self-serve-ops#2105). The transaction rolls back unless
--- exactly 749 admins match, the count in prod on 2026-11-30, so a second run
--- changes nothing.
+-- exactly 748 admins match, the count in prod on 2026-11-30 once Meshery's
+-- admin was approved through the API, so a second run changes nothing.
 --
 -- Jobspring created every program's admin row as pending and read it back by
 -- that status. It approved the row only when a program was approved after
@@ -69,8 +69,8 @@ DO $$
 DECLARE n int;
 BEGIN
   SELECT count(*) INTO n FROM pending_admins;
-  IF n <> 749 THEN
-    RAISE EXCEPTION 'expected 749 pending Program Admins, found %; nothing was changed', n;
+  IF n <> 748 THEN
+    RAISE EXCEPTION 'expected 748 pending Program Admins, found %; nothing was changed', n;
   END IF;
 
   -- The members checked are those approved once the update below runs.
