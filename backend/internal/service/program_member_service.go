@@ -144,10 +144,11 @@ func (s *ProgramMemberService) ListMentorManagement(ctx context.Context, program
 	return s.repo.ListMentorManagement(ctx, programID, filter)
 }
 
-// Create validates input and adds a member to a program.
-// When member_type is "mentor" and no status is given, the member is created
-// with status "invited" and sent an invite token via the notifier. Inviting a
-// mentor whose invite is open, declined or withdrawn reuses their row.
+// Create validates input and adds a member to a program; the caller must be an
+// active Program Admin of it. A mentor is always created as "invited" and sent
+// an invite token via the notifier, and a Program Admin as "approved"; a status
+// in the input is rejected. Inviting a mentor whose invite is open, declined or
+// withdrawn reuses their row.
 func (s *ProgramMemberService) Create(ctx context.Context, programID string, input models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
 	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.Create")
 	defer span.End()
