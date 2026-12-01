@@ -6,10 +6,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/db"
 )
 
 type fgaMessage struct {
@@ -131,13 +134,18 @@ func TestE2ERelaysPublishAccessAndIndexChanges(t *testing.T) {
 
 func TestE2ERelayPublishesApproverRoster(t *testing.T) {
 	reset(t)
-	manager := signIn(t, "roster-manager", "manage:mentorship:approvers")
 	candidate := signIn(t, "roster-candidate")
-	manager.mustJSON(t, http.MethodPost, "/admin/approver-team/members", map[string]any{"user_id": candidate.ID}, http.StatusCreated, nil)
+	// The roster has no HTTP write path; approver-admin writes through this repository.
+	roster := db.NewRosterRepository(e2e.pool)
+	if _, err := roster.AddApprover(context.Background(), candidate.ID); err != nil {
+		t.Fatalf("add approver: %v", err)
+	}
 	awaitFGA(t, "lfx.fga-sync.member_put", func(m fgaMessage) bool {
 		return m.ObjectType == "mentorship_approver_team" && m.Data.Username == "roster-candidate"
 	})
-	manager.call(t, http.MethodDelete, "/admin/approver-team/members/"+candidate.ID, nil).expect(http.StatusNoContent)
+	if err := roster.RemoveApprover(context.Background(), candidate.ID); err != nil {
+		t.Fatalf("remove approver: %v", err)
+	}
 	awaitFGA(t, "lfx.fga-sync.member_remove", func(m fgaMessage) bool {
 		return m.ObjectType == "mentorship_approver_team" && m.Data.Username == "roster-candidate"
 	})

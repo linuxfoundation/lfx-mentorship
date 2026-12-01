@@ -37,26 +37,11 @@ the gateway contract. Program slugs must first be resolved through
 
 ### Authorization roster management
 
-These cluster-local platform-management routes retain backend scope checks as
-defense in depth:
-
-- `GET/POST /admin/approver-team/members` requires
-  `manage:mentorship:approvers`.
-- `DELETE /admin/approver-team/members/{userID}` requires the same scope.
-
-Global approver changes are persisted with their FGA membership marker
-transactionally. The outbox relay publishes precise membership additions and
-removals directly to the platform FGA stream.
-
-These routes are intentionally absent from the Heimdall RuleSet until platform
-owners approve an edge relation for LF-staff roster administration. A backend
-scope is not an edge authorization decision and Heimdall does not synthesize
-these scopes unless a rule explicitly configures them.
-
-Until then the roster is managed from inside the cluster with
-`/app/approver-admin`, shipped in the backend image. It writes through the same
-repository as the routes above, so each change lands with its FGA marker in one
-transaction.
+The approver roster has no HTTP API. It is managed only from inside the cluster
+with `/app/approver-admin`, shipped in the backend image. Each change is
+persisted with its FGA membership marker in one transaction, and the outbox
+relay publishes precise membership additions and removals directly to the
+platform FGA stream.
 
 - **Declared in Helm values (normal path).** Set `approverTeam.enabled: true`
   and list the LFIDs in `approverTeam.members` in the environment's values file
