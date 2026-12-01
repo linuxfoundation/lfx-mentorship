@@ -14,10 +14,10 @@ Positions carried over from the follow-up Architecture call are marked inline: t
 
 > **Gateway qualification:** Approver-roster storage and tuple emission are
 > implemented, but roster administration remains an unresolved platform
-> authority decision. Its routes are intentionally absent from the Heimdall
-> RuleSet until platform owners name an LF-staff OpenFGA relation; the backend
-> `manage:mentorship:approvers` scope remains defense in depth and is not treated
-> as edge authorization. Internal metrics are cluster-local and are likewise
+> authority decision. The roster has no HTTP API: it is reconciled from Helm
+> values by the cluster-local `approver-admin` Job
+> ([#448](https://github.com/linuxfoundation/lfx-mentorship/issues/448) tracks
+> moving it to a platform-owned team). Internal metrics are cluster-local and are likewise
 > absent from the shared gateway. Service-owned top-level collections are an
 > anti-pattern, not a cutover exception — apart from the public program catalog,
 > an anonymous `allow_all` read pinned to published programs (see

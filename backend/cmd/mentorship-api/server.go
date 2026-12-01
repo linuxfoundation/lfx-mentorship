@@ -119,7 +119,6 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	menteeRepo := db.NewMenteeRepository(pool)
 	mentorRepo := db.NewMentorRepository(pool)
 	platformSummaryRepo := db.NewPlatformSummaryRepository(pool)
-	rosterRepo := db.NewRosterRepository(pool)
 
 	var natsConn *nats.Conn
 	if cfg.FGA.NATSURL != "" {
@@ -188,7 +187,6 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	menteeSvc := service.NewMenteeService(menteeRepo)
 	mentorSvc := service.NewMentorService(mentorRepo)
 	platformSummarySvc := service.NewPlatformSummaryService(platformSummaryRepo)
-	rosterSvc := service.NewRosterService(rosterRepo)
 	fundingStatsSvc := service.NewFundingStatsService(programRepo)
 	objectDeletions := db.NewObjectDeletionRepository(pool)
 	fileSvc := service.NewFileService(db.NewFileRepository(pool), objectDeletions, programRepo, programMemberRepo, taskSvc, taskSvc, logoBucket, attachments)
@@ -244,7 +242,6 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	menteeH := handler.NewMenteeHandler(menteeSvc)
 	mentorH := handler.NewMentorHandler(mentorSvc)
 	platformSummaryH := handler.NewPlatformSummaryHandler(platformSummarySvc)
-	rosterH := handler.NewRosterHandler(rosterSvc)
 	fundingStatsH := handler.NewFundingStatsHandler(fundingStatsSvc)
 	fileH := handler.NewFileHandler(fileSvc, programSvc)
 
@@ -417,12 +414,6 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			authTransfer.Post("/tasks/{id}/file-upload", fileH.UploadTaskFile)
 			authTransfer.Get("/tasks/{id}/file-download", fileH.DownloadTaskFile)
 			r.Delete("/tasks/{id}/file", fileH.DeleteTaskFile)
-
-			// These cluster-local platform-management routes use backend scope checks;
-			// they are intentionally not exposed through the Heimdall RuleSet yet.
-			r.Get("/admin/approver-team/members", rosterH.ListApprovers)
-			r.Post("/admin/approver-team/members", rosterH.AddApprover)
-			r.Delete("/admin/approver-team/members/{userID}", rosterH.RemoveApprover)
 		})
 	}
 	requireGatewayPrincipal = func(next http.Handler) http.Handler {
