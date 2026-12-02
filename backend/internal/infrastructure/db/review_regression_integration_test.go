@@ -840,7 +840,7 @@ func TestApplicationRepositoryIntegration_ListByProgramFallsBackToMenteeProfile(
 	if err != nil {
 		t.Fatalf("ListByProgram: %v", err)
 	}
-	want := map[string][2]string{bareApp: {"Ada Lovelace", profileMail}, namedApp: {"Grace Hopper", "grace@example.org"}}
+	want := map[string][3]string{bareApp: {"Ada Lovelace", profileMail, "bare"}, namedApp: {"Grace Hopper", "grace@example.org", "named"}}
 	for _, row := range rows {
 		w, ok := want[row.ApplicationID]
 		if !ok {
@@ -848,6 +848,9 @@ func TestApplicationRepositoryIntegration_ListByProgramFallsBackToMenteeProfile(
 		}
 		if row.Name == nil || *row.Name != w[0] || row.Email == nil || *row.Email != w[1] {
 			t.Fatalf("row %s name/email = %v/%v; want %q/%q", row.ApplicationID, row.Name, row.Email, w[0], w[1])
+		}
+		if row.LFID == nil || *row.LFID != w[2] {
+			t.Fatalf("row %s lfid = %v; want %q", row.ApplicationID, row.LFID, w[2])
 		}
 		delete(want, row.ApplicationID)
 	}
