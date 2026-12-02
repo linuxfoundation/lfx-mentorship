@@ -14,7 +14,7 @@ Sources:
 - `docs/rewrite/04-authorization-model.md` (`mentorship_application` relations), `docs/rewrite/06-route-matrix.md`
 - `specs/001-mentorship-core-workflow/spec.md` (FR-016, FR-017, FR-023, FR-025 – FR-042)
 
-Application statuses: `pending`, `accepted`, `declined`, `withdrawn`, `graduated`. Roles: `mentee`, `mentor`. Only mentees apply; `mentor` rows exist only as applications imported from legacy.
+Application statuses: `pending`, `accepted`, `declined`, `withdrawn`, `graduated`, and the three that end an accepted mentee's mentorship without graduating: `dropped_out`, `removed`, `admin_withdrawn` ("Withdrawn by admin"). Roles: `mentee`, `mentor`. Only mentees apply; `mentor` rows exist only as applications imported from legacy.
 
 On `mentorship_application`, `manager` resolves to the program's writers, so it holds for **Program Admins only**. Mentors aren't included (decision 6 in `04-authorization-model.md`).
 
@@ -85,13 +85,13 @@ flowchart TD
     PR -- Yes --> EX{"Live application for term + user + role,<br/>else latest withdrawn?"}
     EX -- none --> NEW[CreateWithTasks]
     EX -- declined --> E4[ErrConflict: no reapply from declined]
-    EX -- "pending / accepted / graduated" --> E5[ErrConflict: application already exists]
+    EX -- "any other status" --> E5[ErrConflict: application already exists]
     EX -- withdrawn --> LIM{"withdrawn count<br/>>= 3?"}
     LIM -- Yes --> E6[ErrIneligible: reapplication limit reached]
     LIM -- No --> RE[ReapplyWithTasks]
     NEW --> TX
     RE --> TX
-    TX["Transaction (checkCanApply):<br/>lock term FOR UPDATE<br/>re-check term takes applications now<br/>program must be published<br/>lock mentee; no accepted/graduated<br/>mentee application elsewhere<br/>(reapply: re-check withdrawn + limit)<br/>insert app (dates from term) + prerequisite tasks<br/>enqueue access / index refresh"]
+    TX["Transaction (checkCanApply):<br/>lock term FOR UPDATE<br/>re-check term takes applications now<br/>program must be published<br/>lock mentee; no accepted/graduated/<br/>dropped_out/removed<br/>mentee application elsewhere<br/>(reapply: re-check withdrawn + limit)<br/>insert app (dates from term) + prerequisite tasks<br/>enqueue access / index refresh"]
     TX -- unique violation --> E7[409 duplicate]
     TX --> N["Notify mentee:<br/>application received"]
     N --> OK([201 Created])
@@ -112,11 +112,11 @@ flowchart TD
 | 9 | The applicant has a mentee profile, which can only be created after confirming the eligibility criteria (FR-025, FR-028) | service L294 | ErrIneligible |
 | 10 | The application that decides eligibility is the live (non-withdrawn) one for term + user + role, or else the latest withdrawn one | repo `FindByTermAndUser` L986 | — |
 | 11 | That application is `declined` → no reapply | service L311 | ErrConflict |
-| 12 | That application is `pending` / `accepted` / `graduated` → refuse | service L314 | ErrConflict |
+| 12 | That application has any other status (`pending`, `accepted`, `graduated`, `dropped_out`, `removed`, `admin_withdrawn`) → refuse | service L314 | ErrConflict |
 | 13 | That application is `withdrawn` → reapply allowed while fewer than 3 are withdrawn for that term + role | service L322 + repo L393 (under lock) | ErrIneligible |
 | 14 | Under the term lock: the term still takes applications now (rules 7–8 again) | repo `checkCanApply` L412 | ErrIneligible |
 | 15 | Under the term lock: program `status = published` | repo `checkProgramPublished` L460 | ErrIneligible |
-| 16 | Under a per-mentee lock: the applicant holds no mentee application `accepted` or `graduated`, in any term, ended or not | repo `checkMenteeAvailable` L433 | ErrIneligible |
+| 16 | Under a per-mentee lock: the applicant holds no mentee application `accepted`, `graduated`, `dropped_out` or `removed`, in any term, ended or not. `admin_withdrawn` and `declined` don't block | repo `checkMenteeAvailable` L433 | ErrIneligible |
 | 17 | At most one non-withdrawn application per term + user + role | DB `uq_applications_active` | 409 |
 
 Rules 7–8 are `ProgramTerm.AcceptsApplications`. The apply-target read reports `accepting_applications` as that rule AND program `published` (rule 15). The public discovery label and the catalog and platform-summary SQL (`sqlTermAcceptsApplications`) use the same window. `TestApplicationService_Create_WindowMatchesAcceptsApplications` and `TestProgramTerm_DiscoveryLabelMatchesAcceptsApplications` keep them aligned.
@@ -141,13 +141,19 @@ stateDiagram-v2
     pending --> declined: Program Admin / bulk-decline
     pending --> withdrawn: mentee (self)
     accepted --> graduated: Program Admin
-    accepted --> declined: Program Admin
+    accepted --> dropped_out: Program Admin + note
+    accepted --> removed: Program Admin + note
+    accepted --> admin_withdrawn: Program Admin + note
+    accepted --> declined: Program Admin + note
     declined --> pending: Program Admin re-open
-    withdrawn --> [*]
-    graduated --> [*]
+    withdrawn --> pending: Program Admin re-open
+    graduated --> accepted: Program Admin undo
+    dropped_out --> accepted: Program Admin undo
+    removed --> accepted: Program Admin undo
+    admin_withdrawn --> accepted: Program Admin undo
     note right of withdrawn
         withdraw-for-mentee: a Program Admin can withdraw
-        a pending or accepted application (no transition check)
+        a pending application on the mentee's behalf
     end note
 ```
 
@@ -156,17 +162,18 @@ stateDiagram-v2
 | Only transitions in `applicationTransitions` are allowed (except `withdraw-for-mentee`) | service L130 |
 | Status write applies only if the row still has the status read before (optimistic check) | service L446 → repo L593 |
 | Withdrawal through `withdraw` / `PATCH .../status` is applicant-only. Every other status change needs a Program Admin | service L430, L449 |
-| `accepted` requires `attendance_type` (`full_time` / `part_time`) | service L454 |
+| Ending an `accepted` mentee's mentorship as `dropped_out`, `removed`, `admin_withdrawn` or `declined` requires a `note`. It is appended to the private note with the date, the status and the admin's name, never replacing it | service `Update`, repo `Update` |
+| `accepted` requires `attendance_type` (`full_time` / `part_time`), except when undoing an ended mentorship, which keeps the stored one | service L454 |
 | `accepted` requires the term to still be `open` (checked under lock) | repo L578 |
-| Accepting a mentee refuses while they hold another mentee application `accepted`, whether or not its term has ended (per-mentee lock). Graduating elsewhere doesn't block an acceptance, as in legacy | repo L583 |
+| Accepting a mentee refuses while they hold another mentee application `accepted`, whether or not its term has ended (per-mentee lock). Graduating, dropping out or being removed elsewhere doesn't block an acceptance, as graduating doesn't in legacy | repo L583 |
 | Moving into a blocking status (`pending`, `accepted`, `graduated`) is refused while the program is hidden | repo L597, L934 |
 | A mentor application's status never changes: a status change, self-withdrawal or `withdraw-for-mentee` on one is refused (`409`). Mentors join and leave a program only through its members | service L476, L618 |
-| `withdraw-for-mentee`: a Program Admin can withdraw a `pending` or `accepted` mentee application; `declined` and `graduated` are final and refused; an already `withdrawn` one is a no-op | service L574 |
+| `withdraw-for-mentee`: a Program Admin can withdraw a `pending` mentee application; every other status is refused (an accepted mentee's mentorship ends as `admin_withdrawn` instead); an already `withdrawn` one is a no-op | service L574 |
 | Bulk decline: only `pending` mentee rows in the term become `declined` | repo L1130 |
 
 Notifications:
 
-- **Mentee applications.** The mentee is notified on `accepted`, `declined`, `withdrawn` and `graduated`, including bulk decline and assisted withdrawal. Assisted withdrawal skips the notice when the application was already `withdrawn`.
+- **Mentee applications.** The mentee is notified on `accepted`, `declined`, `withdrawn`, `admin_withdrawn` (the withdrawn email) and `graduated`, including bulk decline and assisted withdrawal. Assisted withdrawal skips the notice when the application was already `withdrawn`. Nothing is sent for `dropped_out` or `removed`, which can be sensitive, nor when a Program Admin undoes an ended mentorship.
 - **Mentor applications (imported from legacy).** Nothing is sent: their status never changes.
 
 ---
@@ -182,7 +189,7 @@ Notifications:
 | Program must be published | — | ✅ |
 | Mentee profile required | ✅ | ✅ |
 | One `accepted` mentorship per mentee (checked at apply and at accept) | ✅ (every term) | ✅ (every term) |
-| Block if mentee `graduated` anywhere | ✅ (at apply) | ✅ (at apply) |
+| Block if mentee `graduated` anywhere | ✅ (at apply) | ✅ (at apply; also `dropped_out` and `removed`) |
 | Max 3 active (`pending`+`accepted`) applications | ✅ (inconsistent) | ❌ (FR-031: no cap on concurrent `pending`) |
 | No reapply from `declined` (same term) | ✅ | ✅ |
 | Reapply from `withdrawn` | reopens same row | new row, old kept as history |

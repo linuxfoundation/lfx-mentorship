@@ -409,7 +409,8 @@ func (r *ApplicationRepository) ReapplyWithTasks(ctx context.Context, oldID, pro
 
 // checkCanApply re-checks, under the caller's term lock, what the service checked before the
 // transaction began: the term takes applications now, its program is published, and a mentee
-// applicant holds no accepted or graduated mentee application and is under the pending limit.
+// applicant holds no accepted, graduated, dropped-out or removed mentee application and is under
+// the pending limit.
 func checkCanApply(ctx context.Context, tx pgx.Tx, term *models.ProgramTerm, input models.ApplicationCreateInput) error {
 	if !term.AcceptsApplications(time.Now()) {
 		return fmt.Errorf("%w: applications are not open for this term", domain.ErrIneligible)
@@ -446,13 +447,23 @@ func checkPendingMenteeApplicationLimit(ctx context.Context, tx pgx.Tx, userID s
 	return nil
 }
 
+// reapplyBlockingStatuses are the mentee application statuses that stop the mentee from applying to
+// any other mentorship: they graduated, dropped out, or were removed. A mentee withdrawn by an admin
+// or declined can apply again.
+var reapplyBlockingStatuses = []string{
+	string(models.ApplicationStatusGraduated),
+	string(models.ApplicationStatusDroppedOut),
+	string(models.ApplicationStatusRemoved),
+}
+
 // checkMenteeAvailable refuses while the user holds another mentee application, other than
 // excludeID, that is accepted, whether or not its term has ended: the mentee stays blocked until a
-// Program Admin resolves it. With refuseGraduated it also refuses once the user has graduated from
-// any mentorship. Legacy jobspring applies both on apply (ProgramApply) and only the first on
-// accept. It first takes a transaction lock on the user: two acceptances of the same mentee in
-// different terms lock different term rows, so only this lock serializes them.
-func checkMenteeAvailable(ctx context.Context, tx pgx.Tx, userID, excludeID string, refuseGraduated bool) error {
+// Program Admin resolves it. With refuseEnded it also refuses once the user has graduated from,
+// dropped out of, or been removed from any mentorship. Legacy jobspring applies both on apply
+// (ProgramApply) and only the first on accept. It first takes a transaction lock on the user: two
+// acceptances of the same mentee in different terms lock different term rows, so only this lock
+// serializes them.
+func checkMenteeAvailable(ctx context.Context, tx pgx.Tx, userID, excludeID string, refuseEnded bool) error {
 	if err := lockMentee(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -460,19 +471,26 @@ func checkMenteeAvailable(ctx context.Context, tx pgx.Tx, userID, excludeID stri
 	err := tx.QueryRow(ctx, `
 		SELECT a.status FROM applications a
 		WHERE a.user_id = $1 AND a.role = $2 AND a.id <> $3
-		  AND (a.status = $4 OR (a.status = $5 AND $6))
-		ORDER BY a.status = $4 DESC LIMIT 1`,
-		userID, models.ApplicationRoleMentee, excludeID, models.ApplicationStatusAccepted, models.ApplicationStatusGraduated, refuseGraduated).Scan(&status)
+		  AND (a.status = $4 OR (a.status = ANY($5) AND $6))
+		ORDER BY a.status = $4 DESC, a.status = $7 DESC LIMIT 1`,
+		userID, models.ApplicationRoleMentee, excludeID, models.ApplicationStatusAccepted, reapplyBlockingStatuses, refuseEnded,
+		models.ApplicationStatusGraduated).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("check mentee enrollment: %w", err)
 	}
-	if status == models.ApplicationStatusAccepted {
+	switch status {
+	case models.ApplicationStatusAccepted:
 		return fmt.Errorf("%w: the mentee already holds an accepted mentorship", domain.ErrIneligible)
+	case models.ApplicationStatusGraduated:
+		return fmt.Errorf("%w: the mentee has already graduated from a mentorship", domain.ErrIneligible)
+	case models.ApplicationStatusDroppedOut:
+		return fmt.Errorf("%w: the mentee dropped out of an earlier mentorship", domain.ErrIneligible)
+	default:
+		return fmt.Errorf("%w: the mentee was removed from an earlier mentorship", domain.ErrIneligible)
 	}
-	return fmt.Errorf("%w: the mentee has already graduated from a mentorship", domain.ErrIneligible)
 }
 
 // lockMentee takes the per-mentee transaction lock that serializes the enrollment and pending-limit
@@ -697,12 +715,19 @@ func (r *ApplicationRepository) Update(ctx context.Context, id string, input mod
 			tasks_submitted = COALESCE($3, tasks_submitted),
 			attendance_type = COALESCE($4, attendance_type),
 			evaluation      = COALESCE($5, evaluation),
-			reviewer_note   = COALESCE($6, reviewer_note)
+			reviewer_note   = CASE
+				WHEN $7::text IS NULL THEN COALESCE($6, reviewer_note)
+				WHEN COALESCE(reviewer_note, '') = '' THEN $7
+				ELSE reviewer_note || E'\n\n' || $7
+			END
 		WHERE id = $1
 		RETURNING ` + applicationCols
 
+	// A status-change note entry ($7) is appended to the private note under the row lock, so it
+	// never replaces what is there, even when the note is edited concurrently; reviewer_note ($6)
+	// replaces it, as the note route does.
 	a, err := scanApplication(tx.QueryRow(ctx, q,
-		id, input.Status, input.TasksSubmitted, input.AttendanceType, input.Evaluation, input.ReviewerNote,
+		id, input.Status, input.TasksSubmitted, input.AttendanceType, input.Evaluation, input.ReviewerNote, input.NoteEntry,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrApplicationNotFound
@@ -924,6 +949,7 @@ func enqueueApplicationMarker(ctx context.Context, tx pgx.Tx, application *model
 }
 
 // blockingApplicationStatuses are the mentee application statuses that keep a program from being hidden.
+// The statuses that end a mentorship without graduating are not public, so they do not block it.
 var blockingApplicationStatuses = []string{
 	string(models.ApplicationStatusPending),
 	string(models.ApplicationStatusAccepted),

@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -50,9 +51,11 @@ func TestProgramTermRepositoryIntegration_CloseEnded(t *testing.T) {
 		notEnded       = "00000000-0000-0000-0000-000000000705"
 		alreadyClosed  = "00000000-0000-0000-0000-000000000706"
 		graduatedApp   = "00000000-0000-0000-0000-000000000712"
+		endedNotGrad   = "00000000-0000-0000-0000-000000000707"
 	)
 	insertTermEnding(t, pool, ended, f.ProgramID, "open", now.AddDate(0, 0, -1))
 	insertTermEnding(t, pool, endedGraduated, f.ProgramID, "open", now.AddDate(-1, 0, 0))
+	insertTermEnding(t, pool, endedNotGrad, f.ProgramID, "open", now.AddDate(0, -1, 0))
 	insertTermEnding(t, pool, pendingMentee, f.ProgramID, "open", now.AddDate(0, 0, -1))
 	insertTermEnding(t, pool, acceptedMentee, f.ProgramID, "open", now.AddDate(0, 0, -1))
 	insertTermEnding(t, pool, notEnded, f.ProgramID, "open", now.Add(time.Minute))
@@ -61,6 +64,14 @@ func TestProgramTermRepositoryIntegration_CloseEnded(t *testing.T) {
 	insertMenteeApplication(t, pool, graduatedApp, endedGraduated, f.UserID, "graduated")
 	insertMenteeApplication(t, pool, "00000000-0000-0000-0000-000000000713", pendingMentee, f.UserID, "pending")
 	insertMenteeApplication(t, pool, "00000000-0000-0000-0000-000000000714", acceptedMentee, f.UserID, "accepted")
+	// Nor does a mentee whose mentorship ended without graduating.
+	for i, status := range []models.ApplicationStatus{models.ApplicationStatusDroppedOut, models.ApplicationStatusRemoved, models.ApplicationStatusAdminWithdrawn} {
+		userID := fmt.Sprintf("00000000-0000-0000-0000-00000000073%d", i)
+		if _, err := pool.Exec(ctx, `INSERT INTO users (id, lfid, name) VALUES ($1, $2, 'Mentee')`, userID, "ended-"+string(status)); err != nil {
+			t.Fatalf("insert user: %v", err)
+		}
+		insertMenteeApplication(t, pool, fmt.Sprintf("00000000-0000-0000-0000-00000000074%d", i), endedNotGrad, userID, string(status))
+	}
 	if _, err := pool.Exec(ctx, `TRUNCATE fga_outbox, index_outbox`); err != nil {
 		t.Fatalf("clear outboxes: %v", err)
 	}
@@ -69,7 +80,7 @@ func TestProgramTermRepositoryIntegration_CloseEnded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListEndedIDs: %v", err)
 	}
-	if want := []string{endedGraduated, ended}; !slices.Equal(ids, want) {
+	if want := []string{endedGraduated, endedNotGrad, ended}; !slices.Equal(ids, want) {
 		t.Fatalf("ListEndedIDs = %v; want %v, oldest end first", ids, want)
 	}
 
