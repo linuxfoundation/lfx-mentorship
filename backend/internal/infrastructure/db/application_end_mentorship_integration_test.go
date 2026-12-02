@@ -7,8 +7,10 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -169,5 +171,49 @@ func TestApplicationRepositoryIntegration_EndedMentorshipNotPublic(t *testing.T)
 	}
 	if len(page.Data) != 0 {
 		t.Fatalf("mentee directory = %+v; want none", page.Data)
+	}
+}
+
+// An applicant's other applications show a mentorship that ended without graduating, as they show a graduation, so
+// a reviewer sees it; declined and withdrawn ones stay out.
+func TestApplicationRepositoryIntegration_OtherApplicationsShowEndedMentorships(t *testing.T) {
+	pool := integrationPool(t)
+	f := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	insertApplication(t, pool, "00000000-0000-0000-000d-000000000001", f.OpenTerm, f.UserID, "pending")
+
+	const otherProgram = "00000000-0000-0000-000d-000000000010"
+	if _, err := pool.Exec(ctx, `INSERT INTO programs (id, lf_project_uid, name, slug, status) VALUES ($1, '00000000-0000-0000-000d-000000000099', 'Other Program', 'other-program', 'published')`, otherProgram); err != nil {
+		t.Fatal(err)
+	}
+	statuses := []string{"dropped_out", "removed", "admin_withdrawn", "declined", "withdrawn"}
+	for i, status := range statuses {
+		term := fmt.Sprintf("00000000-0000-0000-000d-%012d", i+101)
+		if _, err := pool.Exec(ctx, `INSERT INTO program_terms (id, program_id, name, status) VALUES ($1, $2, $3, 'closed')`, term, otherProgram, "Term "+status); err != nil {
+			t.Fatal(err)
+		}
+		insertApplication(t, pool, fmt.Sprintf("00000000-0000-0000-000d-%012d", i+201), term, f.UserID, status)
+	}
+
+	rows, _, err := NewApplicationRepository(pool).ListByProgram(ctx, f.ProgramID, models.ProgramApplicationFilter{Type: models.ProgramApplicationTypeAll, Limit: 10})
+	if err != nil {
+		t.Fatalf("ListByProgram: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d; want the one applicant", len(rows))
+	}
+	var others []struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rows[0].OtherApplications, &others); err != nil {
+		t.Fatalf("decode other applications: %v", err)
+	}
+	got := make([]string, 0, len(others))
+	for _, other := range others {
+		got = append(got, other.Status)
+	}
+	slices.Sort(got)
+	if want := []string{"admin_withdrawn", "dropped_out", "removed"}; !slices.Equal(got, want) {
+		t.Fatalf("other application statuses = %v; want %v", got, want)
 	}
 }
