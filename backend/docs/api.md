@@ -373,7 +373,7 @@ List all applications submitted by a user across all programs.
 
 | Parameter | Values | Description |
 |---|---|---|
-| `status` | `pending\|accepted\|declined\|withdrawn\|graduated` | Filter by status |
+| `status` | `pending\|accepted\|declined\|withdrawn\|graduated\|dropped_out\|removed\|admin_withdrawn` | Filter by status |
 | `role` | `mentor\|mentee` | Filter by role |
 | `limit` / `offset` | — | Pagination |
 
@@ -734,7 +734,7 @@ Same catalog shape as `GET /v1/programs/catalog` for a single program (UUID or s
 
 #### `GET /v1/programs/{id}/mentees` 🔓
 
-Public list of accepted and graduated mentees for a program (UUID or slug). Hidden programs follow the same FR-009 404 rule as `GET /v1/programs/{id}`. Pending, declined, and withdrawn applications are omitted.
+Public list of accepted and graduated mentees for a program (UUID or slug). Hidden programs follow the same FR-009 404 rule as `GET /v1/programs/{id}`. Pending, declined, and withdrawn applications are omitted, as are mentorships that ended without graduating (`dropped_out`, `removed`, `admin_withdrawn`).
 
 **Response** `200`
 ```json
@@ -761,7 +761,7 @@ Public list of accepted and graduated mentees for a program (UUID or slug). Hidd
 
 #### `GET /v1/mentees` 🔓
 
-Paginated public directory of mentees on **published** programs. Includes `accepted` and `graduated` applications only. Pending, declined, and withdrawn applications are omitted, as are mentees with no enrollment. The list is one row per mentee.
+Paginated public directory of mentees on **published** programs. Includes `accepted` and `graduated` applications only. Pending, declined, and withdrawn applications are omitted, as are mentorships that ended without graduating (`dropped_out`, `removed`, `admin_withdrawn`) and mentees with no enrollment. The list is one row per mentee.
 
 The response `status` is the stored application status — `accepted` or `graduated`. Note the asymmetry with the `status` **query parameter** below, which accepts `active` as a filter alias selecting `accepted` rows; `active` is never returned in a response body.
 
@@ -2006,15 +2006,20 @@ An application represents a mentee's (or mentor's) request to join a specific pr
 
 **`role` values**: `mentee`, `mentor`. New applications are always `mentee`; `mentor` rows exist only as applications imported from legacy.
 
-**`status` lifecycle**: `pending → accepted → graduated | declined | withdrawn`
+**`status` lifecycle**: `pending → accepted | declined | withdrawn`, then `accepted → graduated | dropped_out | removed | admin_withdrawn | declined`. See [Application Status](#application-status) for every move.
 
 | Status | Set by | Meaning |
 |---|---|---|
 | `pending` | System (on create) | Awaiting program_admin review |
 | `accepted` | Program Admin | Mentee selected and enrolled for the term; `attendance_type` required |
 | `graduated` | Program Admin | Mentee completed the program |
-| `declined` | Program Admin / bulk-decline | Not selected |
-| `withdrawn` | Mentee (self) / Program Admin (assisted) | Exited; a Program Admin cannot withdraw a `declined` or `graduated` application |
+| `dropped_out` | Program Admin | Mentorship ended without graduating: the mentee left or stopped responding. The mentee cannot apply again |
+| `removed` | Program Admin | Mentorship ended without graduating: the program asked the mentee to stop due to poor performance. The mentee cannot apply again |
+| `admin_withdrawn` | Program Admin | "Withdrawn by admin": mentorship ended without graduating for a reason outside the mentee's control. The mentee can apply again |
+| `declined` | Program Admin / bulk-decline | Not selected, or accepted by mistake |
+| `withdrawn` | Mentee (self) / Program Admin (assisted) | A pending application exited; a Program Admin withdraws only a `pending` application |
+
+`dropped_out`, `removed` and `admin_withdrawn` are not public: those mentees are left out of the program page and the mentee directory.
 
 **`attendance_type` values**: `full_time`, `part_time` — **required** when `status = "accepted"`
 
@@ -2068,7 +2073,7 @@ Submit an application to a term.
 5. No existing non-withdrawn application for this user+term (reapplication from `declined` is permanently blocked; reapplication from `withdrawn` is allowed while the window is open).
 6. Fewer than 3 withdrawn applications for this user+term — once a user has withdrawn 3, no further application to the term is accepted.
 7. The program must be `published`.
-8. The caller holds no other mentee application `accepted` or `graduated`, in any term, ended or not.
+8. The caller holds no other mentee application `accepted`, `graduated`, `dropped_out` or `removed`, in any term, ended or not (`422`, with a message naming which). `admin_withdrawn` and `declined` do not block.
 
 **After creation**: The program's `task_templates` JSONB array is cloned as individual `prerequisite` tasks linked to the new application. While the application is pending, later template edits reach those tasks too; see [`PATCH /v1/programs/{id}`](#patch-v1programsid-).
 
@@ -2467,9 +2472,9 @@ deleted
 ### Application Status
 
 ```
-pending ──► accepted ──► graduated
-  │            │   ▲          │
-  │            │   └──────────┘ (undo, mentee only)
+pending ──► accepted ──► graduated | dropped_out | removed | admin_withdrawn
+  │            │   ▲                         │
+  │            │   └─────────────────────────┘ (undo, mentee only)
   │            └──► declined
   │
   └──► declined ──► pending
@@ -2485,10 +2490,18 @@ pending ──► accepted ──► graduated
 | `pending` | `declined` | Program Admin | |
 | `pending` | `withdrawn` | **Applicant only** | Self-withdrawal |
 | `accepted` | `graduated` | Program Admin | Manual; never automatic |
-| `accepted` | `declined` | Program Admin | |
+| `accepted` | `dropped_out` | Program Admin | End without graduating: the mentee left or stopped responding. `note` required. No email |
+| `accepted` | `removed` | Program Admin | End without graduating: poor performance. `note` required. No email |
+| `accepted` | `admin_withdrawn` | Program Admin | End without graduating: a reason outside the mentee's control. `note` required. Sends the withdrawn email |
+| `accepted` | `declined` | Program Admin | The mentee was accepted by mistake. `note` required. Sends the decline email |
 | `declined` | `pending` | Program Admin | Re-open a declined application; no email. See **Re-opening** below |
 | `withdrawn` | `pending` | Program Admin | Re-open a withdrawn application; no email. See **Re-opening** below. `409` while the applicant holds another active (not withdrawn) application in the term, even at the pending limit |
 | `graduated` | `accepted` | Program Admin | Undo a mentee's graduation; no email. Keeps the stored `attendance_type`, even an empty one imported from legacy; one sent with the request is ignored. `422` if the mentee holds another accepted mentorship or the term is no longer open |
+| `dropped_out`, `removed`, `admin_withdrawn` | `accepted` | Program Admin | Undo ending the mentorship, with the same rules as undoing a graduation |
+
+An accepted mentee cannot be moved to `withdrawn`, by the status route or by `withdraw-for-mentee` (`409`): `admin_withdrawn` takes its place.
+
+**Status note.** `PATCH /v1/applications/{id}/status` takes an optional `note`, which is **required** (`400` when missing or blank) when an `accepted` application moves to `dropped_out`, `removed`, `admin_withdrawn` or `declined`. The note is appended to the application's private note (`GET /v1/applications/{id}/note`) as `[YYYY-MM-DD] <Status> by <admin name>: <note>`, separated from earlier text by a blank line; it never replaces what is there. Program mentors can read the private note, so it should not hold health or family details.
 
 **Mentor applications.** Applications are for mentees; mentors join and leave a program through its members (`/v1/programs/{id}/members`). A mentor application imported from legacy keeps its status: a status change, self-withdrawal or `withdraw-for-mentee` on one is `409`. It also takes no part in the term and program checks: bulk decline and closing a term decline only pending mentee applications, and only mentee applications keep a term from closing or a program from being hidden.
 
@@ -2676,6 +2689,11 @@ Body: { "status": "accepted", "attendance_type": "full_time" }
 # Decline
 PATCH /v1/applications/{id}/status
 Body: { "status": "declined" }
+
+# End an accepted mentee's mentorship without graduating them
+# (status: dropped_out | removed | admin_withdrawn | declined; note required)
+PATCH /v1/applications/{id}/status
+Body: { "status": "dropped_out", "note": "Stopped responding after week 3." }
 
 # Bulk decline all pending
 POST /v1/program-terms/{termId}/applications/bulk-decline

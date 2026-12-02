@@ -165,15 +165,30 @@ var applicationTransitions = map[models.ApplicationStatus][]models.ApplicationSt
 	// term and moves straight to "graduated" at the end. There is no separate
 	// "active" applications.status — "active" survives only as a display label
 	// (see models.MenteeStatus) and as a program_members.status value.
+	// A Program Admin either graduates an accepted mentee or ends the mentorship without
+	// graduating them, with a note giving the reason (see models.ApplicationStatus.EndsWithoutGraduating).
+	// An accepted mentee cannot be withdrawn: admin_withdrawn takes that place.
 	models.ApplicationStatusAccepted: {
 		models.ApplicationStatusGraduated,
+		models.ApplicationStatusDroppedOut,
+		models.ApplicationStatusRemoved,
+		models.ApplicationStatusAdminWithdrawn,
 		models.ApplicationStatusDeclined,
 	},
 	// A program admin can walk back an end state: re-open a declined or withdrawn
-	// application, or undo a mentee's graduation (see Update).
-	models.ApplicationStatusDeclined:  {models.ApplicationStatusPending},
-	models.ApplicationStatusWithdrawn: {models.ApplicationStatusPending},
-	models.ApplicationStatusGraduated: {models.ApplicationStatusAccepted},
+	// application, or return an ended mentorship to accepted (see Update).
+	models.ApplicationStatusDeclined:       {models.ApplicationStatusPending},
+	models.ApplicationStatusWithdrawn:      {models.ApplicationStatusPending},
+	models.ApplicationStatusGraduated:      {models.ApplicationStatusAccepted},
+	models.ApplicationStatusDroppedOut:     {models.ApplicationStatusAccepted},
+	models.ApplicationStatusRemoved:        {models.ApplicationStatusAccepted},
+	models.ApplicationStatusAdminWithdrawn: {models.ApplicationStatusAccepted},
+}
+
+// statusNoteEntry formats a status-change note for the application's private note: the date, the
+// new status and who set it, so the entries appended over time read as a history.
+func statusNoteEntry(now time.Time, status models.ApplicationStatus, actor, note string) string {
+	return fmt.Sprintf("[%s] %s by %s: %s", now.UTC().Format(time.DateOnly), status.Label(), actor, note)
 }
 
 // GetByID returns the application with the given ID.
@@ -429,10 +444,13 @@ func (s *ApplicationService) withCurrentPrerequisites(ctx context.Context, progr
 
 // Update applies status changes to an application.
 // Enforces the state machine defined in applicationTransitions.
-// When accepting, attendance_type is required, except when undoing a graduation, which keeps the
-// stored one. Re-opening a mentee application adds any prerequisite task it is missing.
-// A mentee is notified when their application is accepted, declined, withdrawn, or graduated, but
-// not when a program admin undoes their graduation or re-opens their application.
+// When accepting, attendance_type is required, except when returning an ended mentorship to
+// accepted, which keeps the stored one. Re-opening a mentee application adds any prerequisite task
+// it is missing. Ending an accepted mentee's mentorship without graduating them requires a note,
+// which is appended to the private note with the date, the status and the actor.
+// A mentee is notified when their application is accepted, declined, withdrawn (by them or by an
+// admin), or graduated, but not when they are marked dropped out or removed, nor when a program
+// admin returns their mentorship to accepted or re-opens their application.
 // A mentor application's status never changes.
 func (s *ApplicationService) Update(ctx context.Context, id string, input models.ApplicationUpdateInput) (*models.Application, error) {
 	ctx, span := applicationSvcTracer.Start(ctx, "ApplicationService.Update")
@@ -444,6 +462,16 @@ func (s *ApplicationService) Update(ctx context.Context, id string, input models
 	}
 	if input.AttendanceType != nil && !input.AttendanceType.IsValid() {
 		return nil, fmt.Errorf("%w: attendance_type must be full_time or part_time", domain.ErrInvalidInput)
+	}
+	if input.Note != nil {
+		if input.Status == nil {
+			return nil, fmt.Errorf("%w: note is sent with a status change", domain.ErrInvalidInput)
+		}
+		if trimmed := strings.TrimSpace(*input.Note); trimmed == "" {
+			input.Note = nil
+		} else {
+			input.Note = &trimmed
+		}
 	}
 
 	if input.Status != nil || input.ReviewerNote != nil || input.Evaluation != nil {
@@ -468,6 +496,9 @@ func (s *ApplicationService) Update(ctx context.Context, id string, input models
 				if err := s.requireProgramAdmin(ctx, current.ProgramTermID, input.ActorID); err != nil {
 					return nil, err
 				}
+			} else if input.Note != nil {
+				// The note lands in the private note, which only the program's reviewers write.
+				return nil, fmt.Errorf("%w: only a program admin adds a note with a status change", domain.ErrForbidden)
 			}
 			if current.Role == models.ApplicationRoleMentor {
 				return nil, errMentorApplicationStatus
@@ -491,9 +522,24 @@ func (s *ApplicationService) Update(ctx context.Context, id string, input models
 				return nil, fmt.Errorf("%w: only the applicant may withdraw their application", domain.ErrForbidden)
 			}
 
-			// Undoing a graduation keeps the attendance type the mentee was accepted with, even a
-			// legacy graduate's empty one, so any sent with it is ignored and none is required.
-			if current.Status == models.ApplicationStatusGraduated {
+			// Ending an accepted mentee's mentorship without graduating them needs the reason, for
+			// the program's admins and mentors who read the private note.
+			if current.Status == models.ApplicationStatusAccepted && next.EndsWithoutGraduating() && input.Note == nil {
+				return nil, fmt.Errorf("%w: a note is required to end a mentorship as %s", domain.ErrInvalidInput, next.Label())
+			}
+			if input.Note != nil {
+				actor := input.ActorName
+				if actor == "" {
+					actor = input.ActorID
+				}
+				entry := statusNoteEntry(time.Now(), next, actor, *input.Note)
+				input.NoteEntry = &entry
+			}
+
+			// Returning an ended mentorship to accepted keeps the attendance type the mentee was
+			// accepted with, even a legacy graduate's empty one, so any sent with it is ignored and
+			// none is required.
+			if current.Status.EndsMentorship() {
 				input.AttendanceType = nil
 			} else if next == models.ApplicationStatusAccepted {
 				// Accept guard: attendance_type is required when accepting.
@@ -526,8 +572,9 @@ func (s *ApplicationService) Update(ctx context.Context, id string, input models
 	if input.Status != nil {
 		switch *input.Status {
 		case models.ApplicationStatusAccepted:
-			// An undone graduation sends nothing: the mentee was accepted before, and the graduation email has gone out.
-			if input.ExpectedStatus != nil && *input.ExpectedStatus == models.ApplicationStatusGraduated {
+			// A mentorship returned to accepted sends nothing: the mentee was accepted before, and was
+			// told about the earlier change, if at all, when it was made.
+			if input.ExpectedStatus != nil && input.ExpectedStatus.EndsMentorship() {
 				break
 			}
 			attType := ""
@@ -537,10 +584,13 @@ func (s *ApplicationService) Update(ctx context.Context, id string, input models
 			s.notifier.NotifyMenteeAccepted(ctx, id, attType)
 		case models.ApplicationStatusDeclined:
 			s.notifier.NotifyMenteeDeclined(ctx, id)
-		case models.ApplicationStatusWithdrawn:
+		case models.ApplicationStatusWithdrawn, models.ApplicationStatusAdminWithdrawn:
 			s.notifier.NotifyMenteeWithdrawn(ctx, id)
 		case models.ApplicationStatusGraduated:
 			s.notifier.NotifyMenteeGraduated(ctx, id)
+		case models.ApplicationStatusDroppedOut, models.ApplicationStatusRemoved:
+			// Deliberately silent: telling a mentee they dropped out or were removed can be
+			// sensitive, so the Program Admin contacts them case by case.
 		}
 	}
 	return a, nil
@@ -605,16 +655,17 @@ func (s *ApplicationService) WithdrawForMenteeAfterGatewayAuthorization(ctx cont
 	return s.assistedWithdraw(ctx, application)
 }
 
-// assistedWithdraw withdraws an application on the mentee's behalf, notifying them unless it was already withdrawn.
-// A declined or graduated application is a final outcome and is refused: withdrawing it would let the mentee
-// reapply to the term, which FR-030 forbids after a decline.
+// assistedWithdraw withdraws a pending application on the mentee's behalf, notifying them unless it was
+// already withdrawn. Any other status is refused: a declined or graduated application is a final outcome,
+// and withdrawing it would let the mentee reapply to the term, which FR-030 forbids after a decline; an
+// accepted mentee's mentorship ends through Update, as admin_withdrawn or another end status with a note.
 // The write applies only while the row keeps the status read before it, so a concurrent change fails
 // rather than being overwritten and notified twice.
 func (s *ApplicationService) assistedWithdraw(ctx context.Context, application *models.Application) (*models.Application, error) {
 	if application.Role == models.ApplicationRoleMentor {
 		return nil, errMentorApplicationStatus
 	}
-	if application.Status == models.ApplicationStatusDeclined || application.Status == models.ApplicationStatusGraduated {
+	if application.Status != models.ApplicationStatusPending && application.Status != models.ApplicationStatusWithdrawn {
 		return nil, fmt.Errorf("%w: cannot withdraw a %s application", domain.ErrInvalidStateTransition, application.Status)
 	}
 	status := models.ApplicationStatusWithdrawn

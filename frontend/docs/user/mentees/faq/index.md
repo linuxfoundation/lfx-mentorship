@@ -2,7 +2,7 @@
 title: Mentees FAQ
 description: Common questions about mentee applications, withdrawals, tasks and graduation.
 tags: [faq, mentees, applications, withdraw, re-open, graduation, tasks, stipend, evaluation]
-last_updated: 2026-11-24
+last_updated: 2026-12-02
 display_order: 9
 intercom_collection: LFX Mentorship
 ---
@@ -36,6 +36,25 @@ A re-opened application counts as one of your three open applications again, so 
 ## I was marked as graduated by mistake — can it be undone?
 
 Yes. A Program Admin of the program can undo the graduation, which puts you back to **Accepted** on the term. No email is sent. It can't be undone if you have since been accepted onto another program, or once the term has ended.
+
+## My mentorship ended without graduating — what does my status mean?
+
+If you were accepted but did not finish the term, a Program Admin ends your mentorship with one of these statuses:
+
+| Status                 | What it means                                             | Can you apply again? |
+| ---------------------- | --------------------------------------------------------- | -------------------- |
+| **Dropped out**        | You left the mentorship or stopped responding             | No                   |
+| **Removed**            | The program asked you to stop because of your performance | No                   |
+| **Withdrawn by admin** | The mentorship ended for a reason outside your control    | Yes, in another term |
+| **Declined**           | You were accepted by mistake                              | Yes, in another term |
+
+"In another term" means any other program, or a later term of the same program: you cannot apply again to the term your mentorship ended in.
+
+You see the status on your own application in your mentee overview. It is not shown publicly: you are no longer listed on the program's page or in the mentee directory. You are emailed when you are marked **Withdrawn by admin** or **Declined**, but not when you are marked **Dropped out** or **Removed**; the Program Admin contacts you directly.
+
+If you were marked **Dropped out**, **Removed** or **Withdrawn by admin** by mistake, ask a Program Admin of the program to undo it. That puts you back to **Accepted** on the term, without an email. As with an undone graduation, it can't be undone if you have since been accepted onto another program, or once the term has closed.
+
+A **Declined** application is not put straight back to **Accepted**. A Program Admin can re-open it instead, which puts it back to **Pending** to be decided again, and you are emailed if it is accepted, as described in "I withdrew, or was declined, by mistake" above.
 
 ## Where are my tasks?
 

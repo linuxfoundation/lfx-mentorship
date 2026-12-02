@@ -360,6 +360,57 @@ func TestE2EMenteeJourney(t *testing.T) {
 		anonymous().call(t, http.MethodDelete, "/tasks/"+prereq.ID, nil).expect(http.StatusUnauthorized)
 	})
 
+	t.Run("ending without graduating", func(t *testing.T) {
+		// An accepted mentee is no longer withdrawn: their mentorship ends with a reason instead.
+		admin.call(t, http.MethodPost, "/applications/"+app.ID+"/withdraw-for-mentee", nil).expect(http.StatusConflict)
+		admin.call(t, http.MethodPatch, "/applications/"+app.ID+"/status", map[string]any{"status": "withdrawn"}).expect(http.StatusConflict)
+		res := admin.call(t, http.MethodPatch, "/applications/"+app.ID+"/status", map[string]any{"status": "dropped_out"}).expect(http.StatusBadRequest)
+		if !strings.Contains(res.errorMessage(), "note") {
+			t.Fatalf("got %q; want the missing note named", res.errorMessage())
+		}
+
+		awaitEmailsSent(t)
+		sent := len(e2e.fakes.emailsTo(mentee.Email))
+		admin.mustJSON(t, http.MethodPatch, "/applications/"+app.ID+"/status", map[string]any{"status": "dropped_out", "note": "Stopped responding."}, http.StatusOK, &app)
+		if app.Status != "dropped_out" {
+			t.Fatalf("dropped out: %+v", app)
+		}
+		var note struct {
+			Note string `json:"note"`
+		}
+		admin.mustJSON(t, http.MethodGet, "/applications/"+app.ID+"/note", nil, http.StatusOK, &note)
+		if !strings.Contains(note.Note, "Dropped out by ") || !strings.HasSuffix(note.Note, ": Stopped responding.") {
+			t.Fatalf("private note = %q; want the dated entry", note.Note)
+		}
+		// The mentee is not emailed, leaves the program page, and cannot apply to another mentorship.
+		awaitEmailsSent(t)
+		if n := len(e2e.fakes.emailsTo(mentee.Email)); n != sent {
+			t.Fatalf("mentee got %d emails; want none for dropping out", n-sent)
+		}
+		var mentees struct {
+			Data []any `json:"data"`
+		}
+		anonymous().mustJSON(t, http.MethodGet, "/programs/"+p.ID+"/mentees", nil, http.StatusOK, &mentees)
+		if len(mentees.Data) != 0 {
+			t.Fatalf("catalog mentees: %+v", mentees)
+		}
+		other := publishProgram(t, admin, "Other Dropped Out Program")
+		res = mentee.call(t, http.MethodPost, applicationsPath(other), map[string]any{"role": "mentee"}).expect(http.StatusUnprocessableEntity)
+		if !strings.Contains(res.errorMessage(), "dropped out") {
+			t.Fatalf("got %q", res.errorMessage())
+		}
+
+		// A program admin can return the mentee to accepted, which sends nothing either.
+		admin.mustJSON(t, http.MethodPatch, "/applications/"+app.ID+"/status", map[string]any{"status": "accepted"}, http.StatusOK, &app)
+		if app.Status != "accepted" || app.AttendanceType == nil || *app.AttendanceType != "part_time" {
+			t.Fatalf("dropping out undone: %+v", app)
+		}
+		awaitEmailsSent(t)
+		if n := len(e2e.fakes.emailsTo(mentee.Email)); n != sent {
+			t.Fatalf("mentee got %d emails; want none for the undo", n-sent)
+		}
+	})
+
 	t.Run("graduation", func(t *testing.T) {
 		admin.mustJSON(t, http.MethodPatch, "/applications/"+app.ID+"/status", map[string]any{"status": "graduated"}, http.StatusOK, &app)
 		if app.Status != "graduated" {

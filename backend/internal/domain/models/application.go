@@ -58,6 +58,15 @@ const (
 	ApplicationStatusDeclined  ApplicationStatus = "declined"
 	ApplicationStatusWithdrawn ApplicationStatus = "withdrawn"
 	ApplicationStatusGraduated ApplicationStatus = "graduated"
+	// The three statuses below end an accepted mentee's mentorship without graduating them. Only a
+	// Program Admin sets them, and none is public.
+	// ApplicationStatusDroppedOut: the mentee left or stopped responding.
+	ApplicationStatusDroppedOut ApplicationStatus = "dropped_out"
+	// ApplicationStatusRemoved: the program asked the mentee to stop due to poor performance.
+	ApplicationStatusRemoved ApplicationStatus = "removed"
+	// ApplicationStatusAdminWithdrawn ("Withdrawn by admin"): a reason outside the mentee's control.
+	// Unlike withdrawn, which ends a pending application, it ends an accepted one.
+	ApplicationStatusAdminWithdrawn ApplicationStatus = "admin_withdrawn"
 )
 
 // MaxWithdrawnApplicationsPerTerm caps reapplication: each reapply keeps the withdrawn application
@@ -72,7 +81,49 @@ const MaxPendingMenteeApplications = 3
 func (s ApplicationStatus) IsValid() bool {
 	switch s {
 	case ApplicationStatusPending, ApplicationStatusAccepted,
-		ApplicationStatusDeclined, ApplicationStatusWithdrawn, ApplicationStatusGraduated:
+		ApplicationStatusDeclined, ApplicationStatusWithdrawn, ApplicationStatusGraduated,
+		ApplicationStatusDroppedOut, ApplicationStatusRemoved, ApplicationStatusAdminWithdrawn:
+		return true
+	}
+	return false
+}
+
+// applicationStatusLabels are the names users see for each status.
+var applicationStatusLabels = map[ApplicationStatus]string{
+	ApplicationStatusPending:        "Pending",
+	ApplicationStatusAccepted:       "Accepted",
+	ApplicationStatusDeclined:       "Declined",
+	ApplicationStatusWithdrawn:      "Withdrawn",
+	ApplicationStatusGraduated:      "Graduated",
+	ApplicationStatusDroppedOut:     "Dropped out",
+	ApplicationStatusRemoved:        "Removed",
+	ApplicationStatusAdminWithdrawn: "Withdrawn by admin",
+}
+
+// Label returns the name users see for the status, or the raw value for an unknown one.
+func (s ApplicationStatus) Label() string {
+	if label, ok := applicationStatusLabels[s]; ok {
+		return label
+	}
+	return string(s)
+}
+
+// EndsMentorship reports whether the status ends an accepted mentee's mentorship: graduated, or one
+// of the statuses a Program Admin sets with "End without graduating" other than declined. A Program
+// Admin can return any of them to accepted.
+func (s ApplicationStatus) EndsMentorship() bool {
+	switch s {
+	case ApplicationStatusGraduated, ApplicationStatusDroppedOut, ApplicationStatusRemoved, ApplicationStatusAdminWithdrawn:
+		return true
+	}
+	return false
+}
+
+// EndsWithoutGraduating reports whether a Program Admin moving an accepted application to the status
+// ends the mentorship without graduating the mentee, which requires a note with the reason.
+func (s ApplicationStatus) EndsWithoutGraduating() bool {
+	switch s {
+	case ApplicationStatusDroppedOut, ApplicationStatusRemoved, ApplicationStatusAdminWithdrawn, ApplicationStatusDeclined:
 		return true
 	}
 	return false
@@ -178,8 +229,16 @@ type ApplicationUpdateInput struct {
 	TasksSubmitted *bool              `json:"tasks_submitted,omitempty"`
 	Evaluation     *string            `json:"evaluation,omitempty"`
 	ReviewerNote   *string            `json:"reviewer_note,omitempty"`
+	// Note is the reason sent with a status change. It is required when a Program Admin ends an
+	// accepted mentee's mentorship without graduating them, and is appended to the private note.
+	Note *string `json:"note,omitempty"`
 	// ActorID is the caller's user ID for permission checks; not persisted.
 	ActorID string `json:"-"`
+	// ActorName is the caller's display name, recorded with Note; not read from the client.
+	ActorName string `json:"-"`
+	// NoteEntry is Note as the service formats it, with the date, the new status and the actor. The
+	// repository appends it to reviewer_note rather than replacing it.
+	NoteEntry *string `json:"-"`
 	// ExpectedStatus, when set, makes a status change apply only if the row still has this status.
 	ExpectedStatus *ApplicationStatus `json:"-"`
 	// AddMissingPrerequisites, set when a mentee application is re-opened, gives it a task for each of

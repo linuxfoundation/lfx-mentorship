@@ -223,6 +223,47 @@ func TestApplicationHandler_AdminActionsPassPrincipalAsActor(t *testing.T) {
 	}
 }
 
+// The status route passes the reason note on with the caller's identity, naming them by their name,
+// or by their username when the token carries none, for the entry appended to the private note.
+func TestApplicationHandler_UpdateStatus_PassesNoteAndActor(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		principal models.Principal
+		wantName  string
+	}{
+		{name: "named", principal: models.Principal{UserID: "admin-user", Username: "ada", Name: "Ada Admin"}, wantName: "Ada Admin"},
+		{name: "username only", principal: models.Principal{UserID: "admin-user", Username: "ada"}, wantName: "ada"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got models.ApplicationUpdateInput
+			h := newApplicationHandler(&stubApplicationSvc{
+				update: func(_ context.Context, id string, in models.ApplicationUpdateInput) (*models.Application, error) {
+					got = in
+					return &models.Application{ID: id, Status: *in.Status}, nil
+				},
+			})
+			body := []byte(`{"status":"dropped_out","note":"Stopped responding."}`)
+			r := httptest.NewRequest(http.MethodPatch, "/applications/app-1/status", bytes.NewReader(body))
+			r = r.WithContext(auth.ContextWithPrincipal(r.Context(), &tc.principal))
+			r = requestWithChiParam(r, "id", "app-1")
+			w := httptest.NewRecorder()
+			h.UpdateStatus(w, r)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d; want 200 (body %s)", w.Code, w.Body.String())
+			}
+			if got.Status == nil || *got.Status != models.ApplicationStatusDroppedOut {
+				t.Fatalf("Status = %v; want dropped_out", got.Status)
+			}
+			if got.Note == nil || *got.Note != "Stopped responding." {
+				t.Fatalf("Note = %v; want the request's note", got.Note)
+			}
+			if got.ActorID != "admin-user" || got.ActorName != tc.wantName {
+				t.Fatalf("actor = %q (%q); want admin-user (%q)", got.ActorID, got.ActorName, tc.wantName)
+			}
+		})
+	}
+}
+
 func TestApplicationHandler_Create_UserIDBoundToPrincipal(t *testing.T) {
 	// Attacker tries to submit on behalf of "victim-user" by setting user_id in body.
 	var capturedUserID string

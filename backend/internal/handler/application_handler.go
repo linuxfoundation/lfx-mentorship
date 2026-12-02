@@ -171,11 +171,16 @@ func (h *ApplicationHandler) UpdateStatus(w http.ResponseWriter, r *http.Request
 		Error(w, fmt.Errorf("%w: status is required", domain.ErrInvalidInput))
 		return
 	}
-	input.ActorID = principal.UserID
+	actorName := principal.Name
+	if actorName == "" {
+		actorName = principal.Username
+	}
 	app, err := h.svc.Update(r.Context(), chi.URLParam(r, "id"), models.ApplicationUpdateInput{
 		Status:         input.Status,
 		AttendanceType: input.AttendanceType,
-		ActorID:        input.ActorID,
+		Note:           input.Note,
+		ActorID:        principal.UserID,
+		ActorName:      actorName,
 	})
 	if err != nil {
 		Error(w, err)

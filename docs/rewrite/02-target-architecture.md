@@ -137,7 +137,7 @@ erDiagram
         uuid program_term_id FK
         uuid user_id FK
         text role "mentor | mentee"
-        text status "pending | accepted | declined | withdrawn | graduated"
+        text status "pending | accepted | declined | withdrawn | graduated | dropped_out | removed | admin_withdrawn"
     }
     program_members {
         uuid id PK
