@@ -52,7 +52,9 @@ If you were accepted but did not finish the term, a Program Admin ends your ment
 
 You see the status on your own application in your mentee overview. It is not shown publicly: you are no longer listed on the program's page or in the mentee directory. You are emailed when you are marked **Withdrawn by admin** or **Declined**, but not when you are marked **Dropped out** or **Removed**; the Program Admin contacts you directly.
 
-If the status was set by mistake, ask a Program Admin of the program to undo it. That puts you back to **Accepted** on the term, without an email. As with an undone graduation, it can't be undone if you have since been accepted onto another program, or once the term has closed.
+If you were marked **Dropped out**, **Removed** or **Withdrawn by admin** by mistake, ask a Program Admin of the program to undo it. That puts you back to **Accepted** on the term, without an email. As with an undone graduation, it can't be undone if you have since been accepted onto another program, or once the term has closed.
+
+A **Declined** application is not put straight back to **Accepted**. A Program Admin can re-open it instead, which puts it back to **Pending** to be decided again, and you are emailed if it is accepted, as described in "I withdrew, or was declined, by mistake" above.
 
 ## Where are my tasks?
 
