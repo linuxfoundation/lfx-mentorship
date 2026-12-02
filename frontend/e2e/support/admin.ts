@@ -82,7 +82,11 @@ async function setApplicationStatus(
   applicationId: string,
   status: 'accepted' | 'declined',
 ): Promise<void> {
-  const data = status === 'accepted' ? { status, attendanceType: 'full_time' } : { status };
+  // Declining an accepted mentee ends their mentorship, which needs a note with the reason.
+  const data =
+    status === 'accepted'
+      ? { status, attendanceType: 'full_time' }
+      : { status, note: 'Declined by the journey test cleanup.' };
   const response = await request.patch(
     `/api/mentorship/admin/applications/${applicationId}/status`,
     { data },
@@ -92,10 +96,13 @@ async function setApplicationStatus(
 
 const PAGE_SIZE = 10;
 const SETTLED = ['declined', 'withdrawn'];
+// Statuses that end an accepted mentorship; each can only go back to accepted.
+const ENDED = ['graduated', 'dropped_out', 'removed', 'admin_withdrawn'];
 
 /**
  * Declines every application in the program, as its admin, so the program can be hidden and the
- * mentees can apply again. A graduation is walked back first: graduated can only go to accepted.
+ * mentees can apply again. An ended mentorship, such as a graduation, is walked back to accepted
+ * first.
  */
 export async function declineAllApplications(
   request: APIRequestContext,
@@ -116,7 +123,7 @@ export async function declineAllApplications(
     }
     for (const { id, status } of applications) {
       if (SETTLED.includes(status)) continue;
-      if (status === 'graduated') await setApplicationStatus(request, id, 'accepted');
+      if (ENDED.includes(status)) await setApplicationStatus(request, id, 'accepted');
       await setApplicationStatus(request, id, 'declined');
     }
   }

@@ -496,6 +496,9 @@ func (s *ApplicationService) Update(ctx context.Context, id string, input models
 				if err := s.requireProgramAdmin(ctx, current.ProgramTermID, input.ActorID); err != nil {
 					return nil, err
 				}
+			} else if input.Note != nil {
+				// The note lands in the private note, which only the program's reviewers write.
+				return nil, fmt.Errorf("%w: only a program admin adds a note with a status change", domain.ErrForbidden)
 			}
 			if current.Role == models.ApplicationRoleMentor {
 				return nil, errMentorApplicationStatus

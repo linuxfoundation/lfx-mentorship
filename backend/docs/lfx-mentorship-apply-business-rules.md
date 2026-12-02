@@ -241,7 +241,7 @@ A review of the apply flow found 13 gaps. All 13 are closed: 12 by a code change
 
 **Gap 2: assisted withdrawal reopened reapplying.**
 - **Before:** `withdraw-for-mentee` moved any status to `withdrawn`. Withdrawing a `declined` application let the mentee reapply to the term, against FR-030.
-- **After:** `declined` and `graduated` are final outcomes and are refused with 409. `pending` and `accepted` can still be withdrawn. An already `withdrawn` application is a no-op.
+- **After:** `declined` and `graduated` are final outcomes and are refused with 409. `pending` can still be withdrawn, and an already `withdrawn` application is a no-op. Since #176 an `accepted` application is refused too: its mentorship ends as `admin_withdrawn`, with a note, instead.
 - **Code:** `assistedWithdraw` (`application_service.go`).
 - **Docs:** `00-current-authz-relations.md` decision 3, `04-authorization-model.md` decision 6, and `06-route-matrix.md`.
 - **Tests:** `TestApplicationService_AssistedWithdrawal_RefusesFinalOutcomes`, and e2e "a declined applicant cannot reapply".

@@ -1163,11 +1163,11 @@ func TestApplicationService_Update_StatusNoteEntry(t *testing.T) {
 				},
 			}
 			next := models.ApplicationStatusAdminWithdrawn
-			note := "  Family emergency.  "
+			note := "  Unforeseen circumstances.  "
 			if _, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, Note: &note, ActorID: "reviewer", ActorName: tc.actorName}); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
-			want := "[" + time.Now().UTC().Format(time.DateOnly) + "] Withdrawn by admin by " + tc.wantActor + ": Family emergency."
+			want := "[" + time.Now().UTC().Format(time.DateOnly) + "] Withdrawn by admin by " + tc.wantActor + ": Unforeseen circumstances."
 			if got.NoteEntry == nil || *got.NoteEntry != want {
 				t.Fatalf("NoteEntry = %v; want %q", got.NoteEntry, want)
 			}
@@ -1187,6 +1187,24 @@ func TestApplicationService_Update_NoteWithoutStatus(t *testing.T) {
 	note := "A reason."
 	if _, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Note: &note, ActorID: "reviewer"}); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("err = %v; want ErrInvalidInput", err)
+	}
+}
+
+// An applicant withdrawing their own application cannot add to the private note, which only the
+// program's reviewers write.
+func TestApplicationService_Update_SelfWithdrawRefusesNote(t *testing.T) {
+	repo := &stubAppRepo{
+		getByID: func(_ context.Context, id string) (*models.Application, error) {
+			return &models.Application{ID: id, Status: models.ApplicationStatusPending, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee}, nil
+		},
+		update: func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error) {
+			t.Fatal("the applicant wrote to the private note")
+			return nil, nil
+		},
+	}
+	next, note := models.ApplicationStatusWithdrawn, "A note of my own."
+	if _, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, Note: &note, ActorID: "mentee-1"}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("err = %v; want ErrForbidden", err)
 	}
 }
 
@@ -1538,7 +1556,7 @@ func TestApplicationService_Update_NotifiesMenteeOfStatusChange(t *testing.T) {
 	}{
 		{name: "declined while pending", from: models.ApplicationStatusPending, to: models.ApplicationStatusDeclined, role: models.ApplicationRoleMentee, actor: "reviewer", want: menteeDecisionCalls{declined: 1}},
 		{name: "declined after acceptance", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDeclined, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Accepted by mistake.", want: menteeDecisionCalls{declined: 1}},
-		{name: "withdrawn by admin", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusAdminWithdrawn, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Family emergency.", want: menteeDecisionCalls{withdrawn: 1}},
+		{name: "withdrawn by admin", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusAdminWithdrawn, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Unforeseen circumstances.", want: menteeDecisionCalls{withdrawn: 1}},
 		{name: "dropped out", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDroppedOut, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Stopped responding."},
 		{name: "removed", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusRemoved, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Poor performance."},
 		{name: "self-withdrawn", from: models.ApplicationStatusPending, to: models.ApplicationStatusWithdrawn, role: models.ApplicationRoleMentee, actor: "mentee-1", want: menteeDecisionCalls{withdrawn: 1}},

@@ -45,8 +45,10 @@ If you were accepted but did not finish the term, a Program Admin ends your ment
 | ---------------------- | --------------------------------------------------------- | -------------------- |
 | **Dropped out**        | You left the mentorship or stopped responding             | No                   |
 | **Removed**            | The program asked you to stop because of your performance | No                   |
-| **Withdrawn by admin** | The mentorship ended for a reason outside your control    | Yes, to any program  |
-| **Declined**           | You were accepted by mistake                              | Yes, to any program  |
+| **Withdrawn by admin** | The mentorship ended for a reason outside your control    | Yes, in another term |
+| **Declined**           | You were accepted by mistake                              | Yes, in another term |
+
+"In another term" means any other program, or a later term of the same program: you cannot apply again to the term your mentorship ended in.
 
 You see the status on your own application in your mentee overview. It is not shown publicly: you are no longer listed on the program's page or in the mentee directory. You are emailed when you are marked **Withdrawn by admin** or **Declined**, but not when you are marked **Dropped out** or **Removed**; the Program Admin contacts you directly.
 
