@@ -35,6 +35,7 @@ type ProgramApplicationRow struct {
 	ApplicationID     string                 `json:"application_id"`
 	Name              *string                `json:"name,omitempty"`
 	Email             *string                `json:"email,omitempty"`
+	LFID              *string                `json:"lfid,omitempty"` // the applicant's LF username
 	AvatarURL         *string                `json:"avatar_url,omitempty"`
 	Status            ApplicationStatus      `json:"status"`
 	Term              ProgramApplicationTerm `json:"term"`
