@@ -34,6 +34,9 @@ export default defineConfig({
       // or screenshots: they would record the credentials.
       name: 'setup',
       testMatch: /auth\.setup\.ts/,
+      // Room for a slow page load before the click, so signIn's own 15s wait after it always
+      // reports a failed sign-in before the test times out.
+      timeout: 60_000,
       use: { ...devices['Desktop Chrome'], trace: 'off', screenshot: 'off' },
     },
     {
