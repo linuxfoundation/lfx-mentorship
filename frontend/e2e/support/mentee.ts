@@ -83,6 +83,28 @@ export async function apply(
   termId: string,
   programName: string,
 ): Promise<void> {
+  await submitApplication(page, programId, termId, programName);
+  await expect(page.getByText('Application submitted')).toBeVisible();
+}
+
+/** Submits the application on the apply page and expects the refusal titled `title` instead. */
+export async function applyRefused(
+  page: Page,
+  programId: string,
+  termId: string,
+  programName: string,
+  title: string,
+): Promise<void> {
+  await submitApplication(page, programId, termId, programName);
+  await expect(page.getByTestId('mentorship-mentee-apply-blocked')).toContainText(title);
+}
+
+async function submitApplication(
+  page: Page,
+  programId: string,
+  termId: string,
+  programName: string,
+): Promise<void> {
   if (!new URL(page.url()).pathname.endsWith('/mentorship/mentee/apply')) {
     await gotoHydrated(page, applyPath(programId, termId));
   }
@@ -105,7 +127,20 @@ export async function apply(
   }
   await expect(submit).toBeEnabled();
   await submit.click();
-  await expect(page.getByText('Application submitted')).toBeVisible();
+}
+
+/** Expects the mentee's Past Applications on the Overview to show `outcome` for `programName`. */
+export async function expectPastOutcome(
+  page: Page,
+  programName: string,
+  outcome: string,
+): Promise<void> {
+  await gotoHydrated(page, '/mentorship/mentee/overview');
+  const row = page
+    .getByTestId('mentee-overview-past-applications')
+    .getByRole('row')
+    .filter({ hasText: programName });
+  await expect(row).toContainText(outcome);
 }
 
 /** Opens the mentee's tasks page on `taskId`'s row; a new task can take a moment to show. */

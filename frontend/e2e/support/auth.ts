@@ -29,7 +29,8 @@ export async function signIn(page: Page, { username, password }: Credentials): P
   await enterCredential(page.getByRole('textbox', { name: 'Password' }), password);
   // The banner can mount after the form, so hide it again just before clicking.
   await page.addStyleTag({ content: HIDE_COOKIE_BANNER });
-  await page.getByRole('button', { name: 'SIGN IN' }).click();
+  // Exact: the page's "Sign in with GitLab" (and similar) buttons also contain "sign in".
+  await page.getByRole('button', { name: 'SIGN IN', exact: true }).click();
   // Auth0 may ask for consent after an account's first sign-in.
   const consent = page.getByRole('button', { name: /accept|authorize|allow/i }).first();
   await page.waitForURL(

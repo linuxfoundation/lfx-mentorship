@@ -4,8 +4,12 @@
 import { existsSync } from 'node:fs';
 import type { APIRequestContext, Page } from '@playwright/test';
 import {
+  adminApplication,
+  createOpenTerm,
   decideApplication,
   declineAllApplications,
+  END_REASONS,
+  endMentorship,
   inviteMentor,
   programTerms,
 } from '../support/admin';
@@ -14,6 +18,8 @@ import { enrollProgram, openTerm } from '../support/enroll';
 import { expect, gotoHydrated, test } from '../support/fixtures';
 import {
   apply,
+  applyRefused,
+  expectPastOutcome,
   menteeApplication,
   registerFromApplyLink,
   setTaskStatus,
@@ -30,13 +36,23 @@ import { credentials, storageStatePath, type User } from '../users';
 // ADMIN_A  Program Admin of program A, approver of program B, then mentor of program B
 // ADMIN_B  approver of program A, mentor of program A, then Program Admin of program B
 // MENTEE_1 applies to program A, is accepted, works a task and graduates
-// MENTEE_2 registers from program A's Apply link (on its first run), applies and is declined
+// MENTEE_2 registers from program A's Apply link (on its first run), applies and is declined;
+//          then is accepted into program B and has the mentorship ended without graduating
 
 const PREFIX = 'E2E Journey';
 const RUN = new Date().toISOString().slice(0, 19).replace('T', ' ').replaceAll(':', '');
 const PROGRAM_A = `${PREFIX} A ${RUN}`;
 const PROGRAM_B = `${PREFIX} B ${RUN}`;
 const TASK = `E2E Task ${RUN}`;
+const DROP_NOTE = 'Stopped responding after the first week.';
+// One reviewer note entry, as ending a mentorship appends it: `[date] <status> by <admin>: <note>`.
+// The statuses are spelled out, since "Withdrawn by admin" itself contains " by ".
+const NOTE_ENTRY = /^\[\d{4}-\d{2}-\d{2}\] (Withdrawn by admin|Dropped out) by [^:]+: (.+)$/;
+
+/** The reviewer note's entries as `[status, note]` pairs; entries are separated by a blank line. */
+function noteEntries(note: string | undefined): (string[] | undefined)[] {
+  return (note ?? '').split('\n\n').map((entry) => entry.match(NOTE_ENTRY)?.slice(1));
+}
 
 test.afterAll(async ({ playwright }, testInfo) => {
   // No sessions means the setup skipped, so the journey never ran.
@@ -99,6 +115,7 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
   let programA = '';
   let termA = '';
   let menteeOneApp = '';
+  let menteeTwoAppA = '';
 
   await test.step('2.4 ADMIN_A enrolls program A', async () => {
     programA = await enrollProgram(adminA, PROGRAM_A, openTerm(`E2E Term A ${RUN}`));
@@ -147,8 +164,8 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
   });
 
   await test.step('6.7 ADMIN_A declines MENTEE_2', async () => {
-    const { id } = await menteeApplication(menteeTwo, programA);
-    await decideApplication(adminA, programA, id, 'Decline');
+    menteeTwoAppA = (await menteeApplication(menteeTwo, programA)).id;
+    await decideApplication(adminA, programA, menteeTwoAppA, 'Decline');
   });
 
   await test.step('6.1 ADMIN_A accepts MENTEE_1', async () => {
@@ -198,5 +215,61 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
   await test.step('3.3, 4.1 ADMIN_B invites ADMIN_A as a mentor of program B, who accepts', async () => {
     await inviteMentor(adminB, programB, credentials('ADMIN_A')!.username);
     await acceptInvitation(adminA, programB, PROGRAM_B);
+  });
+
+  let menteeTwoAppB = '';
+  await test.step('5.3, 6.1 MENTEE_2 applies to program B and ADMIN_B accepts them', async () => {
+    const [term] = await programTerms(adminB.request, programB);
+    expect(term, 'program B term').toBeDefined();
+    await apply(menteeTwo, programB, term!.id, PROGRAM_B);
+    menteeTwoAppB = (await menteeApplication(menteeTwo, programB)).id;
+    await decideApplication(adminB, programB, menteeTwoAppB, 'Accept');
+  });
+
+  await test.step('ADMIN_B ends the mentorship as Withdrawn by admin, with no additional note', async () => {
+    await endMentorship(adminB, programB, menteeTwoAppB, END_REASONS.adminWithdrawn);
+    const { status, note } = await adminApplication(adminB.request, programB, menteeTwoAppB);
+    expect(status).toBe('admin_withdrawn');
+    // The reason alone is the note.
+    expect(noteEntries(note)).toEqual([['Withdrawn by admin', END_REASONS.adminWithdrawn.reason]]);
+  });
+
+  await test.step('ADMIN_B undoes it, and MENTEE_2 is accepted again', async () => {
+    await decideApplication(adminB, programB, menteeTwoAppB, 'Undo');
+    const { status } = await adminApplication(adminB.request, programB, menteeTwoAppB);
+    expect(status).toBe('accepted');
+  });
+
+  await test.step('ADMIN_B ends the mentorship as Dropped out, with an additional note', async () => {
+    await endMentorship(adminB, programB, menteeTwoAppB, END_REASONS.droppedOut, DROP_NOTE);
+    const { status, note } = await adminApplication(adminB.request, programB, menteeTwoAppB);
+    expect(status).toBe('dropped_out');
+    // Appended after the first entry, never replacing it: the reason, then the additional note.
+    expect(noteEntries(note)).toEqual([
+      ['Withdrawn by admin', END_REASONS.adminWithdrawn.reason],
+      ['Dropped out', `${END_REASONS.droppedOut.reason} ${DROP_NOTE}`],
+    ]);
+  });
+
+  await test.step('MENTEE_2 sees the mentorship as Dropped out in Past Applications', async () => {
+    await expectPastOutcome(menteeTwo, PROGRAM_B, 'Dropped out');
+  });
+
+  await test.step("program A lists MENTEE_2's program B mentorship among their other applications", async () => {
+    const { otherApplications } = await adminApplication(adminA.request, programA, menteeTwoAppA);
+    expect(otherApplications).toContainEqual(
+      expect.objectContaining({ programId: programB, status: 'dropped_out' }),
+    );
+  });
+
+  await test.step('MENTEE_2, having dropped out, cannot apply to a new term of program A', async () => {
+    const termA2 = await createOpenTerm(adminA.request, programA, `E2E Term A2 ${RUN}`);
+    await applyRefused(
+      menteeTwo,
+      programA,
+      termA2,
+      PROGRAM_A,
+      'You dropped out of an earlier mentorship',
+    );
   });
 });
