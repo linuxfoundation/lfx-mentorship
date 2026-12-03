@@ -202,13 +202,17 @@ func (r *ApplicationRepository) ListByProgram(ctx context.Context, programID str
 		return nil, nil, fmt.Errorf("count program applications: %w", err)
 	}
 	args = append(args, limit, offset)
+	// other_applications lists the applicant's mentee applications in other programs that a reviewer should weigh:
+	// open or accepted ones, and finished mentorships, graduated or ended without graduating (Dropped out and Removed
+	// also stop the applicant applying again). Declined and withdrawn ones are left out.
 	q := `SELECT a.user_id, a.id, ` + sqlUserDisplayName + `, ` + applicantEmail + `, NULLIF(u.lfid, ''), COALESCE(NULLIF(up.logo_url, ''), u.avatar_url), a.status, pt.id, pt.name, pt.status, pt.start_date_time, pt.end_date_time, pt.application_start_date, pt.application_end_date,
 		(SELECT COUNT(*) FROM tasks t WHERE t.application_id = a.id),
 		(SELECT COUNT(*) FROM tasks t WHERE t.application_id = a.id AND t.status IN ('submitted', 'complete')),
 		a.reviewer_note, a.created_on, a.updated_on,
 		COALESCE((SELECT jsonb_agg(jsonb_build_object('program_id', op.id, 'program_name', op.name, 'status', oa.status))
 			FROM applications oa JOIN program_terms ot ON ot.id = oa.program_term_id JOIN programs op ON op.id = ot.program_id
-			WHERE oa.user_id = a.user_id AND op.id <> pt.program_id AND oa.role = 'mentee' AND oa.status IN ('pending', 'accepted', 'graduated')), '[]'::jsonb)` + from + where + orderBy + fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+			WHERE oa.user_id = a.user_id AND op.id <> pt.program_id AND oa.role = 'mentee'
+			  AND oa.status IN ('pending', 'accepted', 'graduated', 'dropped_out', 'removed', 'admin_withdrawn')), '[]'::jsonb)` + from + where + orderBy + fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
 	rows, err := r.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list program applications: %w", err)
