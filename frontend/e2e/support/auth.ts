@@ -21,6 +21,33 @@ async function enterCredential(field: Locator, value: string): Promise<void> {
   }, value);
 }
 
+// The sign-in page adds this alert when it rejects a sign-in, e.g. "Wrong credentials".
+const SIGN_IN_ERROR = '.alert.error';
+// Below the setup test's 30s timeout, so a stuck sign-in fails with this file's message instead.
+const LEAVE_SIGN_IN_TIMEOUT = 15_000;
+
+// Waits for the page to leave the sign-in form for the app or the consent screen. A rejected
+// sign-in fails with the page's own message, and one stuck on another Auth0 screen names it.
+async function leaveSignInForm(page: Page): Promise<void> {
+  const error = page.locator(SIGN_IN_ERROR);
+  const outcome = await Promise.race([
+    page
+      .waitForURL((url) => !AUTH0_URL.test(url.href) || url.pathname.startsWith('/u/consent'), {
+        timeout: LEAVE_SIGN_IN_TIMEOUT,
+      })
+      .then(() => 'left' as const),
+    error.waitFor({ timeout: LEAVE_SIGN_IN_TIMEOUT }).then(() => 'rejected' as const),
+  ]).catch(() => 'stuck' as const);
+  if (outcome === 'rejected') {
+    throw new Error(
+      `The LFX sign-in page rejected the sign-in: "${(await error.innerText()).trim()}"`,
+    );
+  }
+  if (outcome === 'stuck') {
+    throw new Error(`Sign-in did not finish: still on Auth0 at ${new URL(page.url()).pathname}`);
+  }
+}
+
 /** Signs in on the LFX sign-in page; the page must be on it, or redirecting to it. */
 export async function signIn(page: Page, { username, password }: Credentials): Promise<void> {
   await page.waitForURL(AUTH0_URL);
@@ -31,11 +58,9 @@ export async function signIn(page: Page, { username, password }: Credentials): P
   await page.addStyleTag({ content: HIDE_COOKIE_BANNER });
   // Exact: the page's "Sign in with GitLab" (and similar) buttons also contain "sign in".
   await page.getByRole('button', { name: 'SIGN IN', exact: true }).click();
+  await leaveSignInForm(page);
   // Auth0 may ask for consent after an account's first sign-in.
   const consent = page.getByRole('button', { name: /accept|authorize|allow/i }).first();
-  await page.waitForURL(
-    (url) => !AUTH0_URL.test(url.href) || url.pathname.startsWith('/u/consent'),
-  );
   if (new URL(page.url()).pathname.startsWith('/u/consent')) await consent.click();
   await page.waitForURL((url) => !AUTH0_URL.test(url.href));
 }
