@@ -53,6 +53,8 @@ The model to copy is committee-service:
   snapshot. This includes a mentor's own changes to their membership (ask to
   join, accept or decline an invite, withdraw). The platform records every
   change to an audited type, so the backend does not filter by actor.
+- Deleting a program also deletes its terms and members. Each of them gets its
+  own event.
 - The actor is the gateway principal (`user:<principal>`). The `term-status`
   job, which closes ended terms, records a service actor.
 - Refreshes of copied or computed data go as `reindex` and add no history: the
@@ -71,12 +73,14 @@ Serve, newest first. It shows admin actions only:
 
 | Object | Shown as | Done by |
 |---|---|---|
-| Program | Created; edited (which fields, including logo and skills); approved or rejected; hidden or unhidden; archived; deleted | Program Admin, Project Admin, approver team |
+| Program | Created; edited (which fields, including logo and skills); approved or rejected; hidden or unhidden; archived | Program Admin, Project Admin, approver team |
 | Term | Created; edited; closed; reopened; deleted | Admin, or "System" for the `term-status` job |
 | Mentor or Program Admin | Invited or added; request approved or declined; removed | Admin |
 
-- A member event whose actor is the member is hidden. These are the mentor's
-  own actions, which are recorded but not shown.
+- Four changes are recorded but not shown: a mentor asks to join, withdraws,
+  or accepts or declines an invite. The tab hides a `mentor` event only when
+  the actor is that mentor and the change is one of these four. An admin who
+  adds or removes themself is shown.
 - Only people with `auditor` on the program can read the history: Program
   Admins, Project Admins, the approver team and the project's auditors. Mentors
   and mentees cannot.
@@ -89,17 +93,24 @@ Serve, newest first. It shows admin actions only:
   phase 2 of the Epic.
 - Tasks, notes, evaluations and application answers.
 - Emails about changes.
+- The history of a deleted program. Deleting a program removes its access and
+  its admin page, so its history can no longer be read. The deletion is still
+  recorded.
 
 ## Rollout
 
 The publisher policy lives in
 [AuditPolicyConfigMap.yaml](https://github.com/linuxfoundation/lfx-v2-argocd/blob/main/custom-resources/lfx-v2-indexer-service/AuditPolicyConfigMap.yaml),
-one file for dev and prod. Per environment, dev first:
+one file for dev and prod. Per environment, dev first, following steps 4 to 6
+of audit-rollout.md:
 
-1. Turn capture on.
-2. Run the bootstrap.
-3. Add the three types to the indexer's `audit.requiredTypes`.
-4. Turn dispatch on.
+1. Pause changes to programs, terms and members. Stop the old-style index
+   messages for programs and let the queued ones drain.
+2. Turn capture on. Add the three types to the indexer's `audit.requiredTypes`
+   and wait until every indexer replica has the setting.
+3. Run the bootstrap and deliver only its `backfill` events. Check that every
+   existing row was registered.
+4. Turn mutation dispatch on and allow changes again.
 
 ## Questions for the platform team
 
