@@ -37,10 +37,17 @@ The model to copy is committee-service:
 | `mentorship_program_term` | No, new | `mentorship_program:<uid>` | Name, status, term dates, application dates |
 | `mentorship_program_member` | No, new | `mentorship_program:<uid>` | Member type (`mentor` or `program_admin`), status, LF username |
 
-- Terms and members are types of their own, as `committee_member` is. Their
-  scope names the program, so one `parent=` query returns the whole timeline.
+- Terms and members are types of their own, as `committee_member` and
+  `committee_settings` are. Their scope names the program, so one `parent=`
+  query returns the whole timeline. The read contract shows this same shape for
+  committees.
+- Every program belongs to an LF project, so its scope is never empty. The
+  backend requires a project on create, and all 1,566 programs in prod have
+  one (checked 2026-12-07).
 - All three use `mentorship_program:<uid>` with relation `auditor` for history
-  access. Our index messages already set this on programs.
+  access. Our index messages already set this on programs. The read contract
+  refuses `viewer` and needs an object that exists in the permission model;
+  this meets both.
 - Snapshots carry no email address. An invitation sent by email to someone
   with no LF account has a null username.
 - The two new types also get a search document, because every audited message
@@ -64,7 +71,8 @@ The model to copy is committee-service:
   imported, because the legacy platform recorded no actors.
 - The backend does not send the acting user's token. Actors are stored as
   unverified, with their LF username and the email the indexer looks up. The
-  audit outbox therefore holds no tokens.
+  audit outbox therefore holds no tokens. The contract allows this: an event
+  without the token is stored as unverified, never rejected.
 
 ## What the Activity tab shows
 
@@ -77,6 +85,14 @@ Serve, newest first. It shows admin actions only:
 | Term | Created; edited; closed; reopened; deleted | Admin, or "System" for the `term-status` job |
 | Mentor or Program Admin | Invited or added; request approved or declined; removed | Admin |
 
+- An edit names each changed field with its old and new value, for example
+  "Applications close: Jan 10 → Jan 24". The platform returns the full object
+  before and after the change, and Self Serve compares the two. Long text
+  (description, code of conduct, task templates) and the logo show only that
+  they changed. Skills show what was added or removed.
+- The history endpoint returns oldest first. Until it has a sort option, the
+  tab loads the program's whole history and reverses it. A program has few
+  events in this phase.
 - Four changes are recorded but not shown: a mentor asks to join, withdraws,
   or accepts or declines an invite. The tab hides a `mentor` event only when
   the actor is that mentor and the change is one of these four. An admin who
@@ -114,15 +130,8 @@ of audit-rollout.md:
 
 ## Questions for the platform team
 
-1. **Relay credential.** Which token should our relay send as the publisher
-   credential? On the Architecture call of 2026-12-03 we heard that Mentorship
-   does not need the Heimdall signing key.
-2. **Unverified actors.** Is it fine to start without `actor_jwt`, so actors
-   are stored as unverified?
-3. **New types.** Are terms and members as audited types of their own the right
-   shape, given that they exist in the index only for history?
-4. **Program without a project.** A program may have no project, and scope must
-   not be empty. What should its scope be?
-5. **Sort order.** The history endpoint returns oldest first and has no sort
-   option. The tab needs newest first. Can a sort option be added?
-6. **History relation.** Is `auditor` on the program right for all three types?
+1. **Relay credential.** We plan the token-file option from committee-audit.md:
+   a Heimdall service token mounted from a Secret, not the Heimdall signing
+   key. How is that token issued and refreshed for a product service?
+2. **Sort order.** The history endpoint returns oldest first and has no sort
+   option. Can a newest-first option be added? It does not block us.
