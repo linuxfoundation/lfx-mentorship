@@ -1299,7 +1299,7 @@ func TestNotifyMenteeGraduated(t *testing.T) {
 	msg := sent[0]
 	mustContain(t, "text", msg.Text,
 		time.Now().UTC().Format(dateLayout)+"\n\nTo Whom It May Concern:",
-		"certify that Mia Mentee successfully completed the Kernel <Dev> Program at The Linux Foundation from September 1, 2026 - November 30, 2026.",
+		"certify that Mia Mentee successfully completed the Kernel <Dev> Program at The Linux Foundation from September 2026 - November 2026.",
 		"Mia Mentee worked on the Kernel <Dev>, mentored by Mo Mentor, Ana Guide, quiet-mentor. A brief description of the Project they worked on is given below:",
 		"Work on <drivers>.",
 		"Sincerely,\nThe Linux Foundation Mentorship Team,\nThe Linux Foundation",
