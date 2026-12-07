@@ -97,6 +97,10 @@ Serve, newest first. It shows admin actions only:
   or accepts or declines an invite. The tab hides a `mentor` event only when
   the actor is that mentor and the change is one of these four. An admin who
   adds or removes themself is shown.
+- The tab matches the actor to the mentor by LF username. An invitation sent
+  by email has none until it is accepted, so declining one is shown, with the
+  name of the person who declined. An event whose member has no LF username is
+  never hidden, so no admin action is hidden by mistake.
 - Only people with `auditor` on the program can read the history: Program
   Admins, Project Admins, the approver team and the project's auditors. Mentors
   and mentees cannot.
