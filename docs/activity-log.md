@@ -1,0 +1,117 @@
+<!-- Copyright The Linux Foundation and each contributor to LFX. -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# Program activity log
+
+Status: draft, for review by the platform team (Jordan Evans).
+Tracking: [linuxfoundation/lfx-mentorship#494](https://github.com/linuxfoundation/lfx-mentorship/issues/494).
+
+## Goal
+
+Program Admins and Project Admins can see who changed a program and when.
+Several people can manage one program today, and nothing records who did what.
+
+## How it works
+
+Mentorship uses the platform's resource history. It adds no audit table to read
+from and no list endpoint of its own.
+
+1. The backend writes an audit event in the same database transaction as each
+   change, into an append-only outbox.
+2. A relay publishes the events to the indexer as audited (schema version 2)
+   index messages. The indexer keeps them in its history index.
+3. Self Serve reads them with
+   `GET /query/resources/history?v=1&parent=mentorship_program:<uid>`.
+
+Contracts: [audit-v2-contract.md](https://github.com/linuxfoundation/lfx-v2-indexer-service/blob/main/docs/audit-v2-contract.md),
+[audit-rollout.md](https://github.com/linuxfoundation/lfx-v2-indexer-service/blob/main/docs/audit-rollout.md),
+[audit-history-query.md](https://github.com/linuxfoundation/lfx-v2-query-service/blob/main/docs/audit-history-query.md).
+The model to copy is committee-service:
+[committee-audit.md](https://github.com/linuxfoundation/lfx-v2-committee-service/blob/main/docs/committee-audit.md).
+
+## Audited types
+
+| Type | Indexed today | Scope | Snapshot fields |
+|---|---|---|---|
+| `mentorship_program` | Yes | `project:<uid>` | Every field an admin can edit: name, status, description, logo, links, skills, task templates, paid and application settings, project |
+| `mentorship_program_term` | No, new | `mentorship_program:<uid>` | Name, status, term dates, application dates |
+| `mentorship_program_member` | No, new | `mentorship_program:<uid>` | Member type (`mentor` or `program_admin`), status, LF username |
+
+- Terms and members are types of their own, as `committee_member` is. Their
+  scope names the program, so one `parent=` query returns the whole timeline.
+- All three use `mentorship_program:<uid>` with relation `auditor` for history
+  access. Our index messages already set this on programs.
+- Snapshots carry no email address. An invitation sent by email to someone
+  with no LF account has a null username.
+- The two new types also get a search document, because every audited message
+  needs one. Nothing reads these documents today. They use the same `auditor`
+  access as the history.
+
+## What is recorded
+
+- Every change to the three types is a `mutation` with a before and after
+  snapshot. This includes a mentor's own changes to their membership (ask to
+  join, accept or decline an invite, withdraw). The platform records every
+  change to an audited type, so the backend does not filter by actor.
+- The actor is the gateway principal (`user:<principal>`). The `term-status`
+  job, which closes ended terms, records a service actor.
+- Refreshes of copied or computed data go as `reindex` and add no history: the
+  project's name, slug and logo, the program counters, the amount raised.
+- Existing rows are registered once with a bootstrap command (`backfill`),
+  about 7,700 rows in prod. History starts at go-live. Nothing older is
+  imported, because the legacy platform recorded no actors.
+- The backend does not send the acting user's token. Actors are stored as
+  unverified, with their LF username and the email the indexer looks up. The
+  audit outbox therefore holds no tokens.
+
+## What the Activity tab shows
+
+A new **Activity** tab next to **Mentors** on the program admin page in Self
+Serve, newest first. It shows admin actions only:
+
+| Object | Shown as | Done by |
+|---|---|---|
+| Program | Created; edited (which fields, including logo and skills); approved or rejected; hidden or unhidden; archived; deleted | Program Admin, Project Admin, approver team |
+| Term | Created; edited; closed; reopened; deleted | Admin, or "System" for the `term-status` job |
+| Mentor or Program Admin | Invited or added; request approved or declined; removed | Admin |
+
+- A member event whose actor is the member is hidden. These are the mentor's
+  own actions, which are recorded but not shown.
+- Only people with `auditor` on the program can read the history: Program
+  Admins, Project Admins, the approver team and the project's auditors. Mentors
+  and mentees cannot.
+- The tab is behind a feature flag until the backend is live in prod.
+
+## Not included
+
+- Mentee decisions (accepted, declined, graduated, ended without graduating).
+  They need applications to be audited, about 78,000 rows in prod. This is
+  phase 2 of the Epic.
+- Tasks, notes, evaluations and application answers.
+- Emails about changes.
+
+## Rollout
+
+The publisher policy lives in
+[AuditPolicyConfigMap.yaml](https://github.com/linuxfoundation/lfx-v2-argocd/blob/main/custom-resources/lfx-v2-indexer-service/AuditPolicyConfigMap.yaml),
+one file for dev and prod. Per environment, dev first:
+
+1. Turn capture on.
+2. Run the bootstrap.
+3. Add the three types to the indexer's `audit.requiredTypes`.
+4. Turn dispatch on.
+
+## Questions for the platform team
+
+1. **Relay credential.** Which token should our relay send as the publisher
+   credential? On the Architecture call of 2026-12-03 we heard that Mentorship
+   does not need the Heimdall signing key.
+2. **Unverified actors.** Is it fine to start without `actor_jwt`, so actors
+   are stored as unverified?
+3. **New types.** Are terms and members as audited types of their own the right
+   shape, given that they exist in the index only for history?
+4. **Program without a project.** A program may have no project, and scope must
+   not be empty. What should its scope be?
+5. **Sort order.** The history endpoint returns oldest first and has no sort
+   option. The tab needs newest first. Can a sort option be added?
+6. **History relation.** Is `auditor` on the program right for all three types?
