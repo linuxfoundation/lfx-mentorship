@@ -3,7 +3,8 @@
 
 # Program activity log
 
-Status: draft, for review by the platform team (Jordan Evans).
+Status: reviewed by the platform team (Jordan Evans, 2026-12-07), who agrees
+with the approach.
 Tracking: [linuxfoundation/lfx-mentorship#494](https://github.com/linuxfoundation/lfx-mentorship/issues/494).
 
 ## Goal
@@ -62,8 +63,10 @@ The model to copy is committee-service:
   change to an audited type, so the backend does not filter by actor.
 - Deleting a program also deletes its terms and members. Each of them gets its
   own event.
-- The actor is the gateway principal (`user:<principal>`). The `term-status`
-  job, which closes ended terms, records a service actor.
+- The actor is the gateway principal: `user:<principal>` for a person, and
+  `service:<client name>` for a machine client, whose principal ends in
+  `@clients`. The `term-status` job, which closes ended terms, also records a
+  service actor.
 - Refreshes of copied or computed data go as `reindex` and add no history: the
   project's name, slug and logo, the program counters, the amount raised.
 - Existing rows are registered once with a bootstrap command (`backfill`),
@@ -132,10 +135,19 @@ of audit-rollout.md:
    existing row was registered.
 4. Turn mutation dispatch on and allow changes again.
 
-## Questions for the platform team
+The rollout waits for the relay credential, described below.
+
+## Answers from the platform team
+
+Jordan Evans, 2026-12-07, in the review of this file and in
+[Slack](https://linuxfoundation.slack.com/archives/C04DWU3FVMW/p1796688096842379?thread_ts=1796182955.561639&cid=C04DWU3FVMW).
 
 1. **Relay credential.** We plan the token-file option from committee-audit.md:
-   a Heimdall service token mounted from a Secret, not the Heimdall signing
-   key. How is that token issued and refreshed for a product service?
+   a Heimdall service token mounted from a Secret. Nothing on the platform
+   issues or refreshes such a token yet, and the platform team recommends
+   against reusing the Heimdall signing key. A PR is welcome, so Mentorship
+   builds it:
+   [linuxfoundation/lfx-mentorship#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506).
 2. **Sort order.** The history endpoint returns oldest first and has no sort
-   option. Can a newest-first option be added? It does not block us.
+   option. A PR that adds one is welcome. It is optional for us: the tab
+   reverses the history itself.
