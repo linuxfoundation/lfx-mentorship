@@ -80,8 +80,10 @@ indexer policy (#502).
 | Program create, update, status change, logo replace or clear, skill add or remove, project move, delete | `mutation` |
 | Term create (including each term created by program enrollment), update, close (by an admin or by `term-status`), reopen, soft delete | `mutation` |
 | Term or member removed by a program delete | `mutation` (`deleted`), one per row |
-| Member invite, add, request, approve, decline, accept, withdraw, remove, claim of an email invitation | `mutation` |
-| Program counters after application changes, funding stats sync, project metadata sync, a member's username changed in `users` | `reindex`, revision unchanged. Nothing is sent for a resource with no revision row yet (before the bootstrap) |
+| Member invite, add, request (including a renewed request after a withdrawal), approve, decline, accept, withdraw, remove, claim of an email invitation | `mutation`, one per changed member row. A claim that reuses the mentor's existing row records two: the email invitation `deleted` and the existing row `updated` |
+| Bulk term edits sent with a program update (`replaceOpenTerms`) | `mutation`, one per term added, changed or soft-deleted |
+| Program counters after application changes, project metadata sync (`program-project-sync`), a member's username changed in `users` | `reindex`, revision unchanged. Nothing is sent for a resource with no revision row yet (before the bootstrap) |
+| Funding stats sync (`program-funding-stats-sync`) | Nothing: it writes only `program_funding_stats`, which is in neither a snapshot nor the program search document |
 | A save whose snapshot is unchanged | `reindex` if the projection changed, otherwise nothing |
 | `audit-bootstrap` | `backfill`, once per existing row |
 

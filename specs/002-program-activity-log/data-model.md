@@ -97,7 +97,22 @@ where marked. The same definitions go into the indexer policy (#502).
 | `repo_link` | string, nullable | `programs.repo_link` |
 | `code_of_conduct` | string, nullable | `programs.code_of_conduct` |
 | `skills` | array of string, sorted | `program_skills.skill` |
-| `task_templates` | array of objects, nullable | `programs.task_templates`. The nested fields are declared in the policy as the template shape (title, description, and the existing template keys), each nullable where the model allows |
+| `task_templates` | array of objects, nullable (null when the column is null) | `programs.task_templates`, decoded as the backend's task template (see below) |
+
+Each `task_templates` item is a closed object with exactly these keys, in the stored order:
+
+| Key | Type | Notes |
+|---|---|---|
+| `name` | string, required | |
+| `description` | string, nullable | |
+| `submitFile` | string, nullable | |
+| `dueDate` | string, nullable | Stored as text, copied unchanged |
+| `custom` | boolean, required | Templates imported before the normalization migration store a string (`"true"`, `"false"` or `"undefined"`). The snapshot normalizes it the way the backend decoder does: only `"true"` (any case) is `true` |
+
+Keys outside this list are dropped from the snapshot. This is the shape the backend decoder
+(`taskTemplate` in `internal/service/application_service.go`) reads, and the same decoder builds
+the snapshot. Stored templates therefore always produce the same snapshot, and a legacy string
+never shows up as a change.
 
 ### `mentorship_program_term.v1`
 
@@ -130,6 +145,8 @@ There is no email address, user UUID or name. The tab resolves the member's disp
 | Copied or computed data writes `reindex` with the unchanged revision | FR-006 | `enqueueProgramIndexByID` callers (counters, funding, project sync, member username refresh) become reindex paths |
 | A reindex for a resource with no revision row writes nothing and never fails the transaction | FR-015, research R4 | Capture helper. Integration test in `audit_capture_integration_test.go` |
 | Terms created by program enrollment each get a `created` event | FR-001 | `ProgramRepository.CreateEnrollment` |
+| Bulk term edits in a program update record one event per term added, changed or removed | FR-001 | `replaceOpenTerms`, called by `ProgramRepository.Update` |
+| One event per changed member row. A claim that reuses an existing mentor row records two | FR-001 | `ProgramMemberRepository.ClaimEmailInvite` |
 | A missing actor fails the write while capture is on | FR-004, contract | Helper returns an internal error. Every write path's test sets an actor |
 | Deleting a program writes one `deleted` event per term, per member, and for the program | FR-005 | `ProgramRepository.Delete` |
 | No member snapshot holds an email address | FR-008 | Schema has no such field. A unit test scans snapshots for `@` |
@@ -160,18 +177,32 @@ The tab maps each member event to a label. Hiding is decided by the rule in FR-0
 self-service labels are hidden only when `member_type = mentor` and
 `actor_ref = "user:" + after.username`, or `before.username` for a deletion.
 
+Rows are matched in order, and the first match wins. "By the member" means
+`actor_ref = "user:" + after.username`.
+
 | Action | Before → after `status` | Label | Self-service? |
 |---|---|---|---|
 | created | → `invited` | Invited | no |
 | created | → `approved` | Added | no |
 | created | → `requested` / `pending` | Asked to join | yes |
-| updated | `invited` → `approved` | Accepted invitation | yes |
-| updated | `invited` → `declined` | Declined invitation | yes |
+| updated | `withdrawn` → `requested` / `pending` (a renewed request) | Asked to join | yes |
+| updated | any → `approved`, by the member | Accepted invitation | yes |
 | updated | `requested`/`pending` → `approved` | Request approved | no |
+| updated | `invited` → `declined` | Declined invitation | yes |
 | updated | `requested`/`pending` → `declined` | Request declined | no |
 | updated | any → `withdrawn` | Withdrew | yes |
 | updated | other | Changed (field diff) | no |
 | deleted | any → | Removed | no |
+
+The "any → `approved`, by the member" row covers both kinds of acceptance:
+
+- accepting an invitation addressed to the member's LF account (`invited` → `approved`);
+- claiming an email invitation, which links the member's account (username null before, set
+  after). When the mentor already has a row in a reusable state (`invited`, `requested`,
+  `pending`, `declined` or `withdrawn`), the claim approves that row and deletes the email
+  invitation in the same transaction. That gives two entries: the reused row's acceptance
+  (hidden), and "Removed" for "Email invitation" by the mentor (shown, because a member with no
+  username is never hidden).
 
 - A member whose snapshot `username` is null is an email invitation. The tab names it
   "Email invitation", because the snapshot holds no email address.

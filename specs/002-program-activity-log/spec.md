@@ -217,8 +217,11 @@ value from before go-live as the old value.
 - **Audited object**: a program, a term (belongs to a program), or a mentor or Program Admin
   membership (belongs to a program). The history is kept for these three kinds only.
 - **History entry**: one change to one audited object. It holds the object, the program the object
-  belongs to, the kind of change (created, changed, deleted, or the starting state), the actor, the
-  time, and the object's state before and after. Entries are never edited or removed.
+  belongs to, the kind of change (created, changed or deleted), the actor, the time, and the
+  object's state before and after. Entries are never edited or removed.
+- **Starting state**: the go-live registration of an existing object (FR-007). The platform uses
+  it as the baseline for the object's next change. It is not a history entry, and the Activity
+  tab never shows it.
 - **Actor**: who made a change. Either a person (LF username; their email is looked up by the
   platform), a named service, or the system.
 - **Program timeline**: every history entry whose object belongs to one program, in time order.

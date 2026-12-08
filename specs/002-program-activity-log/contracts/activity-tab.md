@@ -65,6 +65,12 @@ username. Actor names are **not** looked up: query-service already returns
 
 ## Mapping rules (pure functions in `packages/shared/src/utils/mentorship.utils.ts`)
 
+0. **Entries with no content**: skip any history entry with no `content` before mapping. Per the
+   read contract, the endpoint returns only mutations and historical imports. A starting-state
+   (`backfill`) or projection-only (`reindex`) event appends no history, so none should arrive.
+   The skip is a guard, so the tab never shows an empty "Edited" row or fails on a missing
+   `content`. A program with no changes since go-live therefore shows the empty state (spec
+   Story 3, scenario 2).
 1. **Actor**:
 
    | Actor | Kind | `displayName` |

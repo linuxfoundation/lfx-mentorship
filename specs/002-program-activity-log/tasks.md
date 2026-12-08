@@ -166,9 +166,10 @@ empty Activity tab. Every story depends on these.
   `backend/internal/handler/audit_actor_test.go`. It maps `auth.PrincipalFromContext` to
   `UserActor` or `ServiceActor` (`Principal.IsM2M()`), and sets no actor for an anonymous caller.
   Register it next to the index-metadata middleware in `backend/cmd/mentorship-api/server.go`
-- [ ] T017 Parse and validate the `AUDIT_*` settings from contracts/configuration.md in
-  `backend/cmd/mentorship-api/config.go`, with cases in
-  `backend/cmd/mentorship-api/config_test.go`:
+- [ ] T017 Parse and validate the `AUDIT_*` settings from contracts/configuration.md in a shared
+  loader, `backend/internal/infrastructure/audit/config.go`, with cases in `config_test.go`. The
+  API (`backend/cmd/mentorship-api/config.go`), `term-status`, `program-project-sync` and
+  `audit-bootstrap` all use it, so every entrypoint reads the same switches:
   - dispatch requires capture and a token file;
   - capture requires `AUDIT_SERVICE_ACTOR`;
   - retention is at least `48h`.
@@ -184,13 +185,25 @@ empty Activity tab. Every story depends on these.
   - `expvar` counters matching `relay.go`;
   - a prune loop using `AUDIT_OUTBOX_RETENTION`.
 - [ ] T019 Wire `AuditCapture` into the program, term, member and file repositories, and start
-  the audit relay when either dispatch switch is on, in `backend/cmd/mentorship-api/server.go`
+  the audit relay when either dispatch switch is on, in `backend/cmd/mentorship-api/server.go`.
+  The jobs build their repositories themselves, so wire the same `AuditCapture` (from T017's
+  shared loader) into:
+  - `backend/cmd/term-status/main.go`, so automatic closures are captured;
+  - `backend/cmd/program-project-sync/main.go`, so `SyncProjectMetadata` records `reindex` and
+    stays behind the legacy fence.
+
+  `backend/cmd/program-funding-stats-sync` writes only `program_funding_stats`, which is in
+  neither a snapshot nor the program search document, so it needs no capture. Extend
+  `backend/internal/infrastructure/db/term_status_integration_test.go` and
+  `program_project_sync_integration_test.go` with capture on: a closure records a `mutation` with
+  the service actor, and a project sync records a `reindex` and writes no `index_outbox` row
 - [ ] T020 Add the `audit.*` values and wiring to the chart, following contracts/configuration.md:
   - `backend/charts/lfx-mentorship-backend/values.yaml`;
   - `templates/configmap.yaml`;
   - `templates/deployment.yaml`: the token Secret mounted read-only at the `AUDIT_TOKEN_FILE`
     path;
-  - `templates/cronjob-term-status.yaml`: `AUDIT_*` env;
+  - `templates/cronjob-term-status.yaml` and `templates/cronjob-project-sync.yaml`: the same
+    `AUDIT_*` env as the API;
   - `templates/validate.yaml`: the render-time guards.
 
   Run `helm template` with each combination
@@ -274,7 +287,10 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
 - [ ] T028 [P] [US1] Unit test in `backend/internal/domain/models/audit_snapshot_test.go`:
   - program and term snapshots contain exactly the schema fields;
   - skills are sorted;
-  - nullable fields serialize as null.
+  - nullable fields serialize as null;
+  - task templates keep only the five schema keys. A legacy string `custom` (`"true"`, `"false"`,
+    `"undefined"`) becomes a boolean, so the same stored templates always produce the same
+    snapshot.
 - [ ] T029 [P] [US1] Integration test in
   `backend/internal/infrastructure/db/audit_program_integration_test.go`. Each program write path
   in contracts/audit-events.md produces exactly one event with the expected origin, action, actor
@@ -294,6 +310,9 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
     with status `deleted`);
   - `CreateEnrollment` with 2 terms produces 1 program `created` event and 2 term `created`
     events, all in one transaction;
+  - a program `Update` with `Terms` that adds one term, edits one, removes one and leaves one
+    unchanged produces exactly one `created`, one `updated` and one soft-delete `updated` term
+    event (through `replaceOpenTerms`);
   - `CloseEnded` attributed to `service:<AUDIT_SERVICE_ACTOR>`;
   - deleting a program with 2 terms produces 2 term `deleted` events and 1 program `deleted`
     event.
@@ -322,7 +341,10 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - `mentorship_program.v1.description`, `mentorship_program.v1.logo_url`,
     `mentorship_program.v1.website_url`, `mentorship_program.v1.repo_link`,
     `mentorship_program.v1.code_of_conduct`;
-  - `mentorship_program.v1.skills`, `mentorship_program.v1.task_templates`;
+  - `mentorship_program.v1.skills`, `mentorship_program.v1.task_templates`. The task templates are
+    decoded with the same rules as `taskTemplate` in
+    `backend/internal/service/application_service.go`, including the legacy string `custom`. Move
+    that decoder into `backend/internal/domain/models` so the service and the snapshot share it;
   - `data-model.md` `mentorship_program_term.v1.name`, `mentorship_program_term.v1.status`;
   - `mentorship_program_term.v1.start_date_time`, `mentorship_program_term.v1.end_date_time`,
     `mentorship_program_term.v1.application_start_date`,
@@ -351,26 +373,33 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   `backend/internal/infrastructure/db/program_term_repository.go`:
   - `Gate` before each write;
   - `Create`, `Update`, `Delete` (soft delete as `updated`), `CloseWithBulkDecline` and
-    `CloseEnded`.
+    `CloseEnded`;
+  - `replaceOpenTerms`, which `ProgramRepository.Update` calls directly for bulk term edits. It
+    records one mutation per term it inserts (`created`), changes (`updated`) or soft-deletes
+    (`updated` to status `deleted`), and none for a term it leaves unchanged.
 - [ ] T038 [US1] In `ProgramRepository.Delete` in
   `backend/internal/infrastructure/db/program_repository.go`, lock the descendants, snapshot every
   term, and record a `deleted` mutation for each term and for the program before the `DELETE`
   (research R9)
 - [ ] T039 [US1] In `backend/cmd/term-status/main.go` (and
   `backend/internal/service/term_status_service.go` if the context is built there):
-  - set `ServiceActor(AUDIT_SERVICE_ACTOR)` in the context;
+  - set `ServiceActor(AUDIT_SERVICE_ACTOR)` in the context, using the shared loader from T017
+    (capture itself is wired in T019);
   - exit 0 with an info log, changing nothing, while `AUDIT_WRITES_PAUSED` is on.
 - [ ] T040 [P] [US1] Add the program and term label functions and the field-diff function
   (`value`, `changed-only`, `set`; locale dates such as "Applications close: Jan 10 → Jan 24")
   from mapping rules 2 and 3 in contracts/activity-tab.md to
-  `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`. Cover them in
-  `mentorship.utils.spec.ts`, including an unknown status shown raw
+  `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`. Skip any entry with no
+  `content` before mapping (mapping rule 0). Cover them in `mentorship.utils.spec.ts`, including
+  an unknown status shown raw and an entry with no `content` producing no row
 - [ ] T041 [US1] Map program and term events to `MentorshipProgramActivity` rows with T040 in
   `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-admin.service.ts`, extending its
   spec
 - [ ] T042 [US1] Render the field changes and actor in
   `lfx-self-serve: apps/lfx-one/src/app/modules/mentorship/admin/program-detail/components/activity-tab/activity-tab.component.html`,
-  and cover a program edit and a "System" term close in `activity-tab.component.spec.ts`
+  and cover a program edit and a "System" term close in `activity-tab.component.spec.ts`. Also
+  cover a pre-existing program with no changes since go-live: the tab shows its empty state
+  (spec Story 3, scenario 2)
 - [ ] T043 [US1] Add Playwright specs
   `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and
   `e2e/mentorship-admin-program-activity-robust.spec.ts`, with stubbed history in
@@ -402,9 +431,16 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   value contains `@` (FR-008)
 - [ ] T045 [P] [US2] Integration test in
   `backend/internal/infrastructure/db/audit_member_integration_test.go`:
-  - each member path produces exactly one event with the right actor: `Create` (invite, add,
-    request), `Update`/`UpdateIfStatus` (approve, decline, accept, withdraw), `Delete`,
-    `ClaimEmailInvite`, `DeleteEmailInvite`;
+  - each member path produces one event per changed member row, with the right actor:
+    - `Create` (invite, add, request);
+    - `Update`/`UpdateIfStatus` (approve, decline, accept, withdraw, and a renewed request from
+      `withdrawn` to `requested`);
+    - `Delete`, `DeleteEmailInvite`;
+  - both `ClaimEmailInvite` branches:
+    - with no existing mentor row: one `updated` event (username null to set, `invited` to
+      `approved`);
+    - with a reusable existing row: two events in one transaction, the email invitation
+      `deleted` and the existing row `updated` to `approved`;
   - self-service actions are recorded with the mentor as actor;
   - the program creator's automatic Program Admin membership is recorded;
   - deleting a program with 3 members produces 3 member `deleted` events.
@@ -429,7 +465,9 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
 - [ ] T050 [US2] Capture member mutations in
   `backend/internal/infrastructure/db/program_member_repository.go`:
   - `Gate` before each write;
-  - `Create`, `Update`, `UpdateIfStatus`, `Delete`, `ClaimEmailInvite` and `DeleteEmailInvite`.
+  - `Create`, `Update`, `UpdateIfStatus`, `Delete`, `ClaimEmailInvite` and `DeleteEmailInvite`;
+  - one event per changed row. `ClaimEmailInvite`'s reuse branch deletes the email invitation and
+    approves the existing row, so it records both.
 
   Also record the creator's Program Admin membership inside `createInTx` in
   `backend/internal/infrastructure/db/program_repository.go`
@@ -445,6 +483,10 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   A member with no username is named "Email invitation" (contracts/activity-tab.md, rule 5).
   Cover in `mentorship.utils.spec.ts` that:
   - a mentor's own withdraw is hidden;
+  - a mentor's renewed request (`withdrawn` to `requested`) is "Asked to join" and hidden;
+  - a mentor's claim of an email invitation through a reused row (any status to `approved`, by
+    that mentor) is "Accepted invitation" and hidden. The deletion of the email invitation in the
+    same claim is shown;
   - an admin adding themself is shown;
   - an email-invite decline (null username) is shown, naming the member "Email invitation" and
     the actor by name;
@@ -483,8 +525,11 @@ value as `before`.
   - the bootstrap writes one `backfill` per row, with no content and revision 1;
   - a second run writes nothing;
   - the dry run writes nothing and reports oversized rows;
-  - `--verify` reports a deliberately missing row;
-  - the first mutation afterwards has revision 2 and the correct `before`.
+  - `--verify` reports a deliberately missing or unsent row. Its output labels the result as a
+    delivery check, not as proof that the indexer applied the backfill;
+  - `--refresh` advances every row's revision by one and appends a new `backfill` with a fresh
+    event ID for every row, including rows that already had one;
+  - the first mutation afterwards has the next revision and the correct `before`.
 
 ### Implementation for User Story 3
 
@@ -494,10 +539,14 @@ value as `before`.
   - insert `data-model.md` `audit_resource_revisions.revision` = 1 where absent;
   - append a `backfill` event with `service:<AUDIT_SERVICE_ACTOR>`.
 
-  Rows that already have a backfill event are skipped. Add count queries for `--verify`
+  Rows that already have a backfill event are skipped. Add:
+  - count queries for `--verify` (rows with no `sent` backfill);
+  - a `--refresh` path for re-adoption after a rollback (research R13). For every row it advances
+    `data-model.md` `audit_resource_revisions.revision` by one and appends a fresh `backfill`.
 - [ ] T058 [US3] Create the command `backend/cmd/audit-bootstrap/main.go` with `--dry-run`, a
-  normal run and `--verify` (contracts/configuration.md "Commands"). Its output is counts only,
-  with no personal data
+  normal run, `--refresh` and `--verify` (contracts/configuration.md "Commands"). Its output is
+  counts only, with no personal data. `--verify` reports delivery. Indexer-side reconciliation is
+  a separate rollout gate (T066, quickstart.md §3)
 - [ ] T059 [US3] Build the new binary in `backend/Dockerfile` and `backend/Makefile`. Add a
   disabled-by-default one-off Job template,
   `backend/charts/lfx-mentorship-backend/templates/job-audit-bootstrap.yaml`, modeled on
@@ -511,8 +560,15 @@ value as `before`.
 
 **Purpose**: Repair tooling, docs, platform config, the rollout, and the launch
 
-- [ ] T060 [P] Add an `audit --event-id <id>` mode to `backend/cmd/outbox-repair/main.go`, with a
-  test. It requeues one `dead_letter` audit event with its original bytes (FR-008a, research R12)
+- [ ] T060 [P] Add an `audit` mode to `backend/cmd/outbox-repair/main.go`, with tests, that
+  requeues retained audit events with their original event ID and content (FR-008a, research
+  R12). The relay attaches fresh authentication at dispatch:
+  - `--event-id <id>` requeues one event in `dead_letter` **or** `sent` state. A `sent` event may
+    have been PubAcked and later rejected by the indexer after its retries ran out;
+  - `--program <uid> --since <time>` requeues every retained event for a program from that time,
+    for reconciling after an indexer exhausted-delivery alert.
+
+  Test that a requeued `sent` event goes out again with an unchanged `event_id` and message
 - [ ] T061 [P] Update `docs/activity-log.md`:
   - the switches and rollout steps (quickstart.md §3);
   - the application rollback order (research R16);
@@ -538,14 +594,29 @@ value as `before`.
     (`MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`);
   - record the outcome in `docs/activity-log.md`.
 - [ ] T065 #502: add Mentorship as a publisher (principal from T064, `can_attest_actors`, origins
-  `mutation`, `reindex` and `backfill`, the three closed schemas from data-model.md) in
-  `lfx-v2-argocd: custom-resources/lfx-v2-indexer-service/AuditPolicyConfigMap.yaml`. Jordan Evans
-  reviews it. Before merging, confirm with Product that none of the excluded program fields is
-  edited in Self Serve (research R10)
+  `mutation`, `reindex` and `backfill`, the three closed schemas from data-model.md) to the
+  indexer's audit policy in lfx-v2-argocd. Jordan Evans reviews it. Two constraints:
+  - **Stage the grants per environment.** The indexer refuses to start when a policy grants
+    `mutation` or `reindex` for a type that is not in its `audit.requiredTypes`.
+    `custom-resources/lfx-v2-indexer-service/AuditPolicyConfigMap.yaml` is one file for dev and
+    prod, so adding the grants there for dev's cutover would block prod indexer restarts. Agree
+    with Jordan Evans how to scope the policy per environment (separate ConfigMaps, or values per
+    environment). Each environment's grants then land in the same change as its
+    `audit.requiredTypes`, after every replica can roll (research R16);
+  - before merging, confirm with Product that none of the excluded program fields is edited in
+    Self Serve (research R10).
 - [ ] T066 Roll out to dev with
-  `lfx-v2-argocd: values/dev/lfx-mentorship-backend.yaml` and the indexer's dev
-  `audit.requiredTypes`, following quickstart.md §3. Then rehearse the rollback in quickstart.md
-  §5 and re-enable
+  `lfx-v2-argocd: values/dev/lfx-mentorship-backend.yaml` and the indexer's dev policy and
+  `audit.requiredTypes`, following quickstart.md §3. Do not unpause writes on `--verify` alone.
+  First reconcile that the indexer applied the backfill (contracts/configuration.md "Gate before
+  unpausing writes"):
+  - no handler or exhausted-delivery errors for Mentorship subjects since the bootstrap started;
+  - the platform team's confirmation of applied revision metadata.
+
+  Then unpause at a quiet time, make a canary change per type straight away, and pause again if
+  one does not show in history with the expected revision.
+
+  Then rehearse the rollback and re-adoption in quickstart.md §5
 - [ ] T067 Roll out to prod with `lfx-v2-argocd: values/prod/lfx-mentorship-backend.yaml`, using
   the same steps at a quiet time. Record the actual coverage start time and any gaps in
   `docs/activity-log.md`

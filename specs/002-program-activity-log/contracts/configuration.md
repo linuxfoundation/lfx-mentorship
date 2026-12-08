@@ -32,5 +32,21 @@ required combination gets a guard in `charts/lfx-mentorship-backend/templates/va
 |---|---|
 | `audit-bootstrap --dry-run` | Count rows per type, and list rows whose envelope would exceed the size limit. Writes nothing |
 | `audit-bootstrap` | Append one `backfill` event per existing program, term and member that has none. Safe to run again |
-| `audit-bootstrap --verify` | Compare source row counts with `sent` backfill rows per type, and list any gaps |
-| `outbox-repair audit --event-id <id>` | Requeue one `dead_letter` audit event with its original bytes |
+| `audit-bootstrap --refresh` | For re-adoption after a rollback: advance every row's revision by one, and append a fresh `backfill` (new event ID, current state) for every row, including rows that already had one |
+| `audit-bootstrap --verify` | Delivery check only: compare source row counts with `sent` backfill rows per type, and list any gaps. A `sent` row proves a JetStream PubAck, not that the indexer applied it |
+| `outbox-repair audit --event-id <id>` | Requeue one retained audit event, `dead_letter` or `sent`, with its original event ID and content. The relay attaches fresh authentication |
+| `outbox-repair audit --program <uid> --since <time>` | Requeue every retained event for a program from that time, to reconcile after an indexer exhausted-delivery alert |
+
+## Gate before unpausing writes
+
+`--verify` alone does not end the bootstrap. Before turning mutation dispatch on and unpausing
+writes, all of the following must hold (rollout step 5 of the indexer's audit-rollout.md):
+
+1. `audit-bootstrap --verify` reports no gaps;
+2. the indexer logged no handler or exhausted-delivery errors for `lfx.index.mentorship_program*`
+   since the bootstrap started;
+3. the platform team confirms the applied revision metadata for the three types;
+4. at a quiet time, turn mutation dispatch on and unpause writes, then make one canary change per
+   type straight away. Each must show in `GET /query/resources/history` with the expected
+   revision. If one does not, pause writes again and reconcile before retrying. This is the
+   canary in step 6 of the indexer's audit-rollout.md.

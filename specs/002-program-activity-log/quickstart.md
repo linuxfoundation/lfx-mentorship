@@ -50,16 +50,24 @@ Follow the rollout in `docs/activity-log.md`. In order:
    `audit.captureEnabled=true`. Then check:
    - a program edit returns 503;
    - `index_outbox` has no pending `mentorship_program` rows.
-2. **Mark the types required.** Add the three types to the indexer's `audit.requiredTypes`, and
-   wait for every replica to be ready.
+2. **Mark the types required.** In one change for this environment only, add the three types
+   to the indexer's `audit.requiredTypes` and add Mentorship's grants to this environment's
+   audit policy. The indexer refuses to start with grants for types that are not required. Wait
+   for every replica to be ready.
 3. **Bootstrap and deliver the backfill.** Run, in order:
    1. `audit-bootstrap --dry-run`: the counts match the database, and no row is oversized;
    2. `audit-bootstrap`;
    3. set `audit.backfillDispatchEnabled=true`;
-   4. `audit-bootstrap --verify`: no gaps.
-4. **Deliver changes and unpause writes.** Set `audit.mutationDispatchEnabled=true` and
-   `audit.writesPaused=false`.
-5. **Verify.** As a Program Admin, edit a term's application close date. Within 1 minute
+   4. `audit-bootstrap --verify`: no gaps. This proves delivery only.
+4. **Reconcile with the indexer.** Writes stay paused until the gate in
+   [contracts/configuration.md](./contracts/configuration.md#gate-before-unpausing-writes) holds:
+   - no handler or exhausted-delivery errors for `lfx.index.mentorship_program*` since step 3;
+   - the platform team confirms the applied revision metadata.
+5. **Deliver changes and unpause writes, with a canary.** At a quiet time, set
+   `audit.mutationDispatchEnabled=true` and `audit.writesPaused=false`. Make one change per type
+   straight away. If any is missing from history, or has an unexpected revision, set
+   `audit.writesPaused=true` again and reconcile.
+6. **Verify.** As a Program Admin, edit a term's application close date. Within 1 minute
    (SC-002):
 
    ```bash
@@ -69,7 +77,7 @@ Follow the rollout in `docs/activity-log.md`. In order:
 
    The newest event is a `mentorship_program_term` `updated` event, with your
    `actor_profile.username`, the old and new `application_end_date`, and `actor_verified: false`.
-6. **Check access.** The same request with a mentor's token returns no events for the program
+7. **Check access.** The same request with a mentor's token returns no events for the program
    (SC-004).
 
 Record the actual coverage start time in `docs/activity-log.md`.
@@ -92,7 +100,8 @@ Then open the program admin page against dev, with the flag on, and check:
 | Check | Expected |
 |---|---|
 | Tab position | "Activity" is next to "Mentors" |
-| Edit from step 3 | It shows "Applications close: \<old\> → \<new\>", with your name |
+| Edit from section 3, step 6 | It shows "Applications close: \<old\> → \<new\>", with your name |
+| A program with no changes since go-live | The empty state, with no "Edited" rows |
 | Automatic term closing | Shown as "System" |
 | A mentor's own withdrawal | Not shown |
 | An admin removing a mentor | Shown |
@@ -102,9 +111,18 @@ Then open the program admin page against dev, with the flag on, and check:
 
 ## 5. Rollback rehearsal (dev, before prod)
 
-Run the application rollback order in [research.md R16](./research.md#r16-rollback). Check that:
+Run the application rollback order in [research.md R16](./research.md#r16-rollback). Remove
+Mentorship's policy grants in the same change as the required types. Check that:
 
+- the indexer restarts cleanly;
 - program search updates resume through the legacy path;
 - `audit_outbox` still holds every undelivered row.
 
-Then re-enable, following section 3.
+Then re-adopt. Make a few program edits while capture is off, then follow section 3 with
+`audit-bootstrap --refresh` in place of `audit-bootstrap` in step 3.2. Check that:
+
+- every row gets a new backfill at its advanced revision;
+- the section 3 step 4 gate holds;
+- the first change after re-adoption shows the state from after the rollback as its old value.
+
+Record the rollback window as a coverage gap in `docs/activity-log.md`.

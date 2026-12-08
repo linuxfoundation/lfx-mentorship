@@ -223,8 +223,15 @@ Sources:
   Every failed attempt is logged as an error naming the event ID, the type and the reason, never
   the payload. `expvar` counters match the index relay's. Sent rows are kept for
   `AUDIT_OUTBOX_RETENTION` (default 30 days), then pruned in batches. Dead-letter and pending rows
-  are never pruned. The existing `outbox-repair` command gains an `audit` mode that requeues one
-  dead-letter event by ID, keeping its original bytes.
+  are never pruned. The existing `outbox-repair` command gains an `audit` mode that requeues
+  retained events, keeping their original event ID and content. The relay attaches fresh
+  authentication at dispatch. It covers two kinds of event:
+  - `dead_letter` events, which the relay gave up on;
+  - `sent` events. A PubAck proves broker delivery, not history persistence, so an event the
+    indexer rejected after exhausting its retries still looks `sent` here. The indexer's recovery
+    procedure is to re-deliver the same immutable event from the source outbox.
+
+  Requeueing is by event ID, or by program and time window after an exhausted-delivery alert.
 - **Rationale**: the user chose logs only, with no alert (Q3). The contract still requires keeping
   the outbox as the repair source past the broker's 24-hour retention, and replaying the same
   event rather than a new one. Thirty days covers a missed weekend plus investigation time.
@@ -240,10 +247,24 @@ Sources:
   and members in pages. For each row it locks it, sets its revision to 1 if absent, and appends a
   `backfill` event: no content, the current projection, the scope, and the
   `service:<AUDIT_SERVICE_ACTOR>` actor. The dry run reports counts, and rows whose envelope
-  exceeds the size limit, without writing. A `--verify` mode compares the source row counts with
-  the delivered backfill rows.
+  exceeds the size limit, without writing.
+  - **`--verify` is a delivery check only.** It compares source row counts with `sent` backfill
+    rows. A `sent` row proves a JetStream PubAck, not that the indexer applied the revision
+    metadata. Writes stay paused until the gate in
+    [contracts/configuration.md](./contracts/configuration.md#gate-before-unpausing-writes) holds:
+    no indexer handler or exhausted-delivery errors for Mentorship subjects, the platform team's
+    confirmation of applied metadata, and one canary mutation per type visible in history.
+  - **`--refresh`, for re-adoption after a rollback.** While capture is off, legacy writes can
+    erase the indexer's revision guards, and changes go unrecorded, so the rows' revisions no
+    longer match their state. `--refresh` advances every row's revision by one, which stands for
+    the unrecorded changes. It then appends a fresh `backfill` (new event ID, current state) for
+    every row, including rows that already had one. committee-service advances its sequence the
+    same way before cutover. Re-adoption then repeats the same gate. The rollback window is
+    recorded as a coverage gap in `docs/activity-log.md`.
 - **Rationale**: steps 4 and 5 of the rollout guide require backfill events for every existing
-  resource before mutation dispatch, and #502 asks to check that every row was registered.
+  resource before mutation dispatch, and require resolving all metadata gaps before mutation
+  delivery. #502 asks to check that every row was registered. The guide also says legacy writes
+  may erase a preparatory guard "until the type is fenced and rechecked/rebootstrapped".
 - **Alternatives**: a bootstrap built into the API at startup. Rejected: it would run on every pod
   and cannot be checked before dispatch.
 
@@ -287,9 +308,16 @@ Sources:
     in `audit.requiredTypes`. The application rollback order is therefore:
     1. set `AUDIT_WRITES_PAUSED`;
     2. turn dispatch off, keeping the outbox;
-    3. remove the three types from `audit.requiredTypes`;
+    3. remove the three types from `audit.requiredTypes`, **and in the same change remove
+       Mentorship's `mutation` and `reindex` grants for them from that environment's audit
+       policy**. The indexer refuses to start with grants for types that are not required. The
+       same rule is why the grants are added per environment, together with that environment's
+       required types (task T065);
     4. turn capture off, so legacy indexing resumes;
     5. unpause writes.
+
+    To re-adopt later, run `audit-bootstrap --refresh` and repeat the rollout from the capture
+    step (R13).
   - The down migration is never run after go-live: it would delete the repair source and the
     revision lineage, and the contract forbids resetting revisions.
 - **Rationale**: Principle III, and step 6 of the contract's rollout ("pause publisher delivery
