@@ -94,8 +94,13 @@ async function approveProgram(
   programId: string,
   name: string,
 ): Promise<void> {
-  await gotoHydrated(approver, `/mentorship/program-review/${programId}`);
-  await expect(approver.getByTestId('mentorship-program-review-title')).toHaveText(name);
+  // Approvers can read a new program once its approver relation reaches the permission store, a
+  // few seconds after the create. Until then the page shows no program, so it is reloaded.
+  const title = approver.getByTestId('mentorship-program-review-title');
+  await expect(async () => {
+    await gotoHydrated(approver, `/mentorship/program-review/${programId}`);
+    await expect(title).toHaveText(name, { timeout: 10_000 });
+  }).toPass({ timeout: 90_000 });
   const decision = approver.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
