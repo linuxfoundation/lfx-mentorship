@@ -1,10 +1,10 @@
 -- Copyright The Linux Foundation and each contributor to LFX.
 -- SPDX-License-Identifier: MIT
 
--- One-time update of the mentees left Accepted on six ended Linux kernel terms
+-- One-time update of the mentees left Accepted on five ended Linux kernel terms
 -- to Withdrawn by admin, asked for by their Program Admin on 2026-12-08
 -- (linuxfoundation/lfx-mentorship#486). The transaction rolls back unless
--- exactly 137 mentees match, the count in prod on 2026-12-08, so a second run
+-- exactly 135 mentees match, the count in prod on 2026-12-08, so a second run
 -- changes nothing.
 --
 -- These mentees were never graduated and stayed Accepted after their term
@@ -20,7 +20,7 @@
 --   psql "$PROD_DSN" -v ON_ERROR_STOP=1 -v apply=1 -f backend/db/scripts/withdraw_accepted_linux_kernel_mentees.sql
 --
 -- In one transaction, the writes the API makes for the same status change:
---   * Each Accepted mentee application on the six terms becomes
+--   * Each Accepted mentee application on the five terms becomes
 --     admin_withdrawn, and the reason is appended to its private note in the
 --     format the API uses.
 --   * Each application gets an FGA outbox marker and a fresh search document.
@@ -51,7 +51,6 @@ LOCK TABLE applications IN EXCLUSIVE MODE;
 -- mentees are still finishing.
 CREATE TEMP TABLE ended_terms (id uuid PRIMARY KEY) ON COMMIT DROP;
 INSERT INTO ended_terms (id) VALUES
-  ('95093887-d1bc-4ece-8c7d-8bdfbb6064d9'), -- Bug Fixing Summer Unpaid 2023, ended 2023-11-15
   ('e3a50676-5f6b-4b25-9f87-47c11a968542'), -- Bug Fixing Spring Unpaid 2025, ended 2025-05-16
   ('20d8a258-d772-433d-860a-9d3ed2733703'), -- Bug Fixing Spring Unpaid 2025, ended 2025-08-16
   ('5a71a3dc-a0d9-4ae1-87a2-5672f126b30f'), -- Bug Fixing Summer Unpaid 2025, ended 2025-11-15
@@ -80,13 +79,13 @@ BEGIN
   FROM ended_terms e
   JOIN program_terms pt ON pt.id = e.id
   WHERE pt.status <> 'deleted' AND pt.end_date_time < NOW();
-  IF n <> 6 THEN
-    RAISE EXCEPTION 'expected 6 ended terms, found %; nothing was changed', n;
+  IF n <> 5 THEN
+    RAISE EXCEPTION 'expected 5 ended terms, found %; nothing was changed', n;
   END IF;
 
   SELECT count(*) INTO n FROM withdrawn_mentees;
-  IF n <> 137 THEN
-    RAISE EXCEPTION 'expected 137 Accepted mentees, found %; nothing was changed', n;
+  IF n <> 135 THEN
+    RAISE EXCEPTION 'expected 135 Accepted mentees, found %; nothing was changed', n;
   END IF;
 
   -- The relay publishes an application's access under the mentee's LF username.
