@@ -1,0 +1,145 @@
+<!-- Copyright The Linux Foundation and each contributor to LFX. -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# Contract: Self Serve Activity tab (lfx-self-serve, #503)
+
+**Repo**: linuxfoundation/lfx-self-serve. Paths are relative to `apps/lfx-one/src/` unless they
+start with `packages/`. They follow the survey of that repo. Reconfirm them on its `main` before
+starting.
+
+**Reads**: `GET /query/resources/history?v=1&parent=mentorship_program:<uid>&page_size=100` on
+lfx-v2-query-service, with the signed-in user's token ([read contract](https://github.com/linuxfoundation/lfx-v2-query-service/blob/main/docs/audit-history-query.md)).
+It does not read any Mentorship REST endpoint.
+
+## Access
+
+The program admin page loads for anyone with `manager` on the program, and that includes
+mentors. Query-service does not refuse a mentor's history request. It hides every event the
+caller is not an `auditor` for, so a mentor would see an empty tab. Self Serve therefore checks
+`mentorship_program:<uid>#auditor` itself, with `AccessCheckService.checkSingleAccessStrict`
+(`server/services/access-check.service.ts`):
+
+| Viewer | Admin page | Activity tab |
+|---|---|---|
+| Program Admin, Project Admin, approver team (`auditor` and `manager`) | Opens | Shown |
+| Mentor (`manager`, not `auditor`) | Opens | Hidden. The `activity` route returns 403 |
+| A project auditor with no management role (`auditor`, not `manager`) | No access, as today | Not reachable. They can still read the history through the platform endpoint |
+| Anyone else | No access | Not reachable |
+
+## Server route (new, three-file pattern)
+
+| Route | Returns |
+|---|---|
+| `GET /api/mentorship/admin/programs/:programId/activity/access` | `{ canView: boolean }`, the result of the auditor check. A failed check is `false` |
+| `GET /api/mentorship/admin/programs/:programId/activity` | The activity, below. Returns 403 without calling query-service when the auditor check fails |
+
+| Layer | File | Responsibility |
+|---|---|---|
+| Route | `server/routes/mentorship-admin.route.ts` | `GET /api/mentorship/admin/programs/:programId/activity` |
+| Controller | `server/controllers/mentorship-admin.controller.ts` | `requireUuidParam`, `logger.startOperation`/`success`, bare `next(error)` |
+| Service | `server/services/mentorship-admin.service.ts` | Pages through query-service with `microserviceProxy.proxyRequest(req, 'LFX_V2_SERVICE', '/query/resources/history', 'GET', {parent, page_size: 100, page_token})`, using the user's token (never M2M). Follows `page_token` until it is absent, then reverses the list. Resolves member display names (below). Returns `MentorshipProgramActivity[]` |
+
+**Response**: `{ data: MentorshipProgramActivity[] }`, newest first. Errors:
+
+| Upstream response | Route response |
+|---|---|
+| 400 or 403 | A custom error class, which the controller passes to `next(error)` |
+| 503 | `{ error }`, which the tab shows as its unavailable state |
+
+**Member names**: collect the distinct `username` values from member snapshots. Resolve them with
+the batch pattern in `FormationService.enrichFormationUserRefs`: `settleInBatches`, with a
+deadline, over `lfx.auth-service.user_metadata.read` and its TTL cache. A failed lookup keeps the
+username. Actor names are **not** looked up: query-service already returns
+`actor_profile.name`.
+
+## Shared types and constants (`packages/shared/src/`)
+
+| Item | File |
+|---|---|
+| `MentorshipProgramActivity`: `{ id, occurredAt, objectType, objectName, action, label, actor: { kind: 'person' \| 'service' \| 'system', displayName }, changes: FieldChange[] }` | `interfaces/mentorship-admin.interface.ts` |
+| `FieldChange`: `{ field, label, kind: 'value' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
+| `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship.constants.ts` |
+| Field labels and the long-text field list | `constants/mentorship.constants.ts` |
+| `MENTORSHIP_ACTIVITY_LOG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
+| A new entry `{ value: 'activity', label: 'Activity' }` placed after `mentors`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
+
+## Mapping rules (pure functions in `packages/shared/src/utils/mentorship.utils.ts`)
+
+0. **Entries with no content**: skip any history entry with no `content` before mapping. Per the
+   read contract, the endpoint returns only mutations and historical imports. A starting-state
+   (`backfill`) or projection-only (`reindex`) event appends no history, so none should arrive.
+   The skip is a guard, so the tab never shows an empty "Edited" row or fails on a missing
+   `content`. A program with no changes since go-live therefore shows the empty state (spec
+   Story 3, scenario 2).
+1. **Actor**:
+
+   | Actor | Kind | `displayName` |
+   |---|---|---|
+   | `actor_ref === MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF` | `system` | "System" |
+   | any other `service:<client>` | `service` | `<client>` |
+   | a person | `person` | `actor_profile.name`, else `actor_profile.username`, else the principal from the ref (clarification Q1) |
+
+2. **Label**: by object type and action. For members, use the status transition table in
+   [data-model.md](../data-model.md#how-the-tab-reads-membership-events). For programs:
+   - `created` is "Created";
+   - a change to `status` is labeled by the new status: published as "Approved", rejected as
+     "Rejected", hidden as "Hidden", from hidden to published as "Unhidden", archived as
+     "Archived";
+   - any other change is "Edited".
+
+   For terms:
+   - `created` is "Created";
+   - status `open` to `closed` is "Closed", and `closed` to `open` is "Reopened";
+   - a change to status `deleted`, or a `deleted` action, is "Deleted";
+   - any other change is "Edited".
+
+   An unknown status shows the raw value, never a guessed label.
+3. **Changes**: compare `content.before` and `content.after` field by field.
+   - `description`, `code_of_conduct`, `task_templates` and `logo_url` are `changed-only`.
+   - `skills` is `set`, with `added` and `removed`. So is `industry` (label "Technologies"),
+     after splitting the stored comma-separated value the way Self Serve already does
+     (`splitTechnologies`).
+   - `cii_project_id` is `value`, labelled "CII project ID".
+   - Every other field is `value`, with `before` and `after` formatted. Dates use the user's
+     locale, for example "Applications close: Jan 10 → Jan 24".
+4. **Hiding** (spec FR-011): drop a member event only when all of these hold:
+   - `member_type` is `mentor`;
+   - the label is one of "Asked to join", "Withdrew", "Accepted invitation" or "Declined
+     invitation";
+   - `actor_ref === 'user:' + username`, taking `username` from `after`, or from `before` for a
+     deletion.
+
+   An event whose `username` is null is never hidden.
+5. **Member name**: resolve the snapshot `username` to a display name on the server, falling back
+   to the username when the lookup fails. A null `username` is an email invitation. It is named
+   "Email invitation", with no lookup, because snapshots hold no email address. A deleted email
+   invitation (for example one superseded when an admin invites the LF account) is "Removed"
+   for "Email invitation".
+
+## Component
+
+- **Location**: `app/modules/mentorship/admin/program-detail/components/activity-tab/` (new),
+  modeled on `mentors-tab.component.ts`:
+  - `programId` through `input.required`;
+  - OnPush;
+  - `toObservable` → `switchMap` → `catchError` → `takeUntilDestroyed`;
+  - `lfx-*` wrappers only.
+- **Rendering**: rows are precomputed in a `computed`. The timeline markup copies the Formation
+  History panel (`formation-item-drawer`): `lfx-person-avatar`, and `<time>` with a title and an
+  sr-only span.
+- **Paging**: the tab shows the newest 100 rows, and "Load more" reveals the next 100 from the
+  already loaded list. The pattern comes from `org-easycla-activity-log.component.ts`.
+- **States**: loading, empty ("No activity yet"), unavailable (with a retry), and loaded.
+- **Feature flag and access**: `program-detail.component` adds the tab only when
+  `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG, false)` is true and the `access`
+  route returns `canView: true`. The header must accept a tab without `countKey`.
+- **Test IDs**: `mentorship-activity-tab-*`.
+
+## Tests (lfx-self-serve suites)
+
+| Suite | Covers |
+|---|---|
+| `yarn workspace @lfx-one/shared test` | the actor, label, diff and hiding functions, including the email-invite decline and an admin acting on themself |
+| `yarn test:server` | the routes and controller: the auditor check (403 and `canView: false`), paging across `page_token`, reversal, upstream 503, name lookup failure keeping the username, a null username named "Email invitation" |
+| `yarn test:app` | the tab with mocked service: states, "Load more", the flag off hiding the tab; the order assertion in `mentorship.utils.spec.ts` |
+| `yarn e2e` | `mentorship-admin-program-activity.spec.ts` and `-robust.spec.ts` with stubbed history, synthetic fixtures only |
