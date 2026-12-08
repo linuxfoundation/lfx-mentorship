@@ -189,8 +189,8 @@ value from before go-live as the old value.
   LFX profile, or by their LF username when no name is available. A service is shown by its client
   name, and automatic term closing is shown as "System".
 - **FR-010**: An edit MUST name each changed field with its old and new value. Exceptions: long text
-  (description, code of conduct, task templates) and the logo show only that they changed, and
-  skills show the skills added and removed.
+  (description, code of conduct, task templates) and the logo show only that they changed. Skills
+  and technologies show what was added and removed.
 - **FR-011**: The tab MUST hide a membership entry only when all of these hold: the entry concerns
   a mentor, the actor is that mentor (matched by LF username), and the action is asking to join,
   withdrawing, or accepting or declining an invitation. An entry whose member has no LF username

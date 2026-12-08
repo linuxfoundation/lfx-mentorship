@@ -193,10 +193,9 @@ empty Activity tab. Every story depends on these.
     stays behind the legacy fence.
 
   `backend/cmd/program-funding-stats-sync` writes only `program_funding_stats`, which is in
-  neither a snapshot nor the program search document, so it needs no capture. Extend
-  `backend/internal/infrastructure/db/term_status_integration_test.go` and
-  `program_project_sync_integration_test.go` with capture on: a closure records a `mutation` with
-  the service actor, and a project sync records a `reindex` and writes no `index_outbox` row
+  neither a snapshot nor the program search document, so it needs no capture. With capture
+  off, the existing job tests must still pass unchanged. The capture-on assertions for these
+  jobs need US1's capture paths, so they are in T029 (project sync) and T039 (term status)
 - [ ] T020 Add the `audit.*` values and wiring to the chart, following contracts/configuration.md:
   - `backend/charts/lfx-mentorship-backend/values.yaml`;
   - `templates/configmap.yaml`;
@@ -301,7 +300,10 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - `ReplaceProgramLogo` and `ClearProgramLogo`.
 
   Also check that:
-  - counter, funding and project-sync refreshes produce a `reindex` with an unchanged revision;
+  - counter and project-sync refreshes produce a `reindex` with an unchanged revision. The
+    funding stats sync produces nothing (contracts/audit-events.md). Also extend
+    `backend/internal/infrastructure/db/program_project_sync_integration_test.go`: with capture on,
+    a sync records `reindex` and writes no `index_outbox` row;
   - a no-op update writes no mutation;
   - a failing update writes nothing.
 - [ ] T030 [P] [US1] Integration test in
@@ -340,7 +342,8 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
     `mentorship_program.v1.terms_and_conditions`;
   - `mentorship_program.v1.description`, `mentorship_program.v1.logo_url`,
     `mentorship_program.v1.website_url`, `mentorship_program.v1.repo_link`,
-    `mentorship_program.v1.code_of_conduct`;
+    `mentorship_program.v1.code_of_conduct`, `mentorship_program.v1.industry`,
+    `mentorship_program.v1.cii_project_id`;
   - `mentorship_program.v1.skills`, `mentorship_program.v1.task_templates`. The task templates are
     decoded with the same rules as `taskTemplate` in
     `backend/internal/service/application_service.go`, including the legacy string `custom`. Move
@@ -385,13 +388,17 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   `backend/internal/service/term_status_service.go` if the context is built there):
   - set `ServiceActor(AUDIT_SERVICE_ACTOR)` in the context, using the shared loader from T017
     (capture itself is wired in T019);
-  - exit 0 with an info log, changing nothing, while `AUDIT_WRITES_PAUSED` is on.
+  - exit 0 with an info log, changing nothing, while `AUDIT_WRITES_PAUSED` is on;
+  - extend `backend/internal/infrastructure/db/term_status_integration_test.go`: with capture on,
+    a run records one `mutation` per closed term with the service actor, and nothing while
+    paused. This needs T037.
 - [ ] T040 [P] [US1] Add the program and term label functions and the field-diff function
   (`value`, `changed-only`, `set`; locale dates such as "Applications close: Jan 10 → Jan 24")
   from mapping rules 2 and 3 in contracts/activity-tab.md to
   `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`. Skip any entry with no
   `content` before mapping (mapping rule 0). Cover them in `mentorship.utils.spec.ts`, including
-  an unknown status shown raw and an entry with no `content` producing no row
+  an unknown status shown raw, an entry with no `content` producing no row, and a
+  "Technologies" (`industry`) edit shown as technologies added and removed
 - [ ] T041 [US1] Map program and term events to `MentorshipProgramActivity` rows with T040 in
   `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-admin.service.ts`, extending its
   spec
@@ -482,7 +489,9 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   contracts/activity-tab.md) to `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`.
   A member with no username is named "Email invitation" (contracts/activity-tab.md, rule 5).
   Cover in `mentorship.utils.spec.ts` that:
-  - a mentor's own withdraw is hidden;
+  - a mentor's own withdraw (`requested`/`pending` → `withdrawn`) is hidden;
+  - `approved` → `withdrawn` is "Removed" and shown, including when the admin who made the
+    change is that mentor;
   - a mentor's renewed request (`withdrawn` to `requested`) is "Asked to join" and hidden;
   - a mentor's claim of an email invitation through a reused row (any status to `approved`, by
     that mentor) is "Accepted invitation" and hidden. The deletion of the email invitation in the
@@ -527,6 +536,8 @@ value as `before`.
   - the dry run writes nothing and reports oversized rows;
   - `--verify` reports a deliberately missing or unsent row. Its output labels the result as a
     delivery check, not as proof that the indexer applied the backfill;
+  - after `--refresh`, a resource with an old `sent` backfill and a new `pending` one fails
+    `--verify`, and passes only once the new one is `sent` at the current revision;
   - `--refresh` advances every row's revision by one and appends a new `backfill` with a fresh
     event ID for every row, including rows that already had one;
   - the first mutation afterwards has the next revision and the correct `before`.
@@ -540,7 +551,9 @@ value as `before`.
   - append a `backfill` event with `service:<AUDIT_SERVICE_ACTOR>`.
 
   Rows that already have a backfill event are skipped. Add:
-  - count queries for `--verify` (rows with no `sent` backfill);
+  - the `--verify` query: each existing row whose newest `backfill` is not `sent`, or does not
+    carry the current `data-model.md` `audit_resource_revisions.revision` in
+    `audit_outbox.resource_revision`;
   - a `--refresh` path for re-adoption after a rollback (research R13). For every row it advances
     `data-model.md` `audit_resource_revisions.revision` by one and appends a fresh `backfill`.
 - [ ] T058 [US3] Create the command `backend/cmd/audit-bootstrap/main.go` with `--dry-run`, a
@@ -603,8 +616,8 @@ value as `before`.
     with Jordan Evans how to scope the policy per environment (separate ConfigMaps, or values per
     environment). Each environment's grants then land in the same change as its
     `audit.requiredTypes`, after every replica can roll (research R16);
-  - before merging, confirm with Product that none of the excluded program fields is edited in
-    Self Serve (research R10).
+  - before merging, confirm with Product that none of the excluded program fields (`color`,
+    `lfid`, `discover_sort_rank`) is edited in Self Serve (research R10).
 - [ ] T066 Roll out to dev with
   `lfx-v2-argocd: values/dev/lfx-mentorship-backend.yaml` and the indexer's dev policy and
   `audit.requiredTypes`, following quickstart.md §3. Do not unpause writes on `--verify` alone.

@@ -96,7 +96,10 @@ username. Actor names are **not** looked up: query-service already returns
    An unknown status shows the raw value, never a guessed label.
 3. **Changes**: compare `content.before` and `content.after` field by field.
    - `description`, `code_of_conduct`, `task_templates` and `logo_url` are `changed-only`.
-   - `skills` is `set`, with `added` and `removed`.
+   - `skills` is `set`, with `added` and `removed`. So is `industry` (label "Technologies"),
+     after splitting the stored comma-separated value the way Self Serve already does
+     (`splitTechnologies`).
+   - `cii_project_id` is `value`, labelled "CII project ID".
    - Every other field is `value`, with `before` and `after` formatted. Dates use the user's
      locale, for example "Applications close: Jan 10 → Jan 24".
 4. **Hiding** (spec FR-011): drop a member event only when all of these hold:

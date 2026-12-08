@@ -47,9 +47,17 @@ program search shows edits as before. Principle I: the previous behavior stays a
 Follow the rollout in `docs/activity-log.md`. In order:
 
 1. **Pause writes and turn capture on.** Set `audit.writesPaused=true` and
-   `audit.captureEnabled=true`. Then check:
+   `audit.captureEnabled=true`. Do not go on to step 2 until all of these hold, as rollout step 4
+   of the indexer's audit-rollout.md requires:
+   - **every writer is fenced**: every API pod, and the `term-status` and `program-project-sync`
+     CronJobs, run with the new settings (no pod from before the change is left);
    - a program edit returns 503;
-   - `index_outbox` has no pending `mentorship_program` rows.
+   - `index_outbox` has no `pending` or `in_flight` `mentorship_program` rows;
+   - **the legacy deliveries have drained through the indexer**: its consumer has no
+     undelivered or unacknowledged messages on `lfx.index.mentorship_program`, and no handler
+     errors for it since capture turned on. Check with the platform team. A PubAck alone is
+     not enough, because a legacy message still queued when the type becomes required is
+     rejected. A rejected delete cannot be repaired by the bootstrap, since its row is gone.
 2. **Mark the types required.** In one change for this environment only, add the three types
    to the indexer's `audit.requiredTypes` and add Mentorship's grants to this environment's
    audit policy. The indexer refuses to start with grants for types that are not required. Wait

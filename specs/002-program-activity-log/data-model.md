@@ -96,6 +96,8 @@ where marked. The same definitions go into the indexer policy (#502).
 | `website_url` | string, nullable | `programs.website_url` |
 | `repo_link` | string, nullable | `programs.repo_link` |
 | `code_of_conduct` | string, nullable | `programs.code_of_conduct` |
+| `industry` | string, nullable | `programs.industry`: the comma-separated "Technologies" that Self Serve edits, stored as sent |
+| `cii_project_id` | string, nullable | `programs.cii_project_id`, which Self Serve sends on program updates |
 | `skills` | array of string, sorted | `program_skills.skill` |
 | `task_templates` | array of objects, nullable (null when the column is null) | `programs.task_templates`, decoded as the backend's task template (see below) |
 
@@ -142,7 +144,7 @@ There is no email address, user UUID or name. The tab resolves the member's disp
 |---|---|---|
 | An event is written in the same transaction as its change, or not at all | FR-002 | Repository helper. Integration tests force a failure after the event insert |
 | Equal before and after snapshots write no mutation, only a reindex if the projection changed | FR-002 (Q2) | Helper compares canonical JSON |
-| Copied or computed data writes `reindex` with the unchanged revision | FR-006 | `enqueueProgramIndexByID` callers (counters, funding, project sync, member username refresh) become reindex paths |
+| Copied or computed data writes `reindex` with the unchanged revision | FR-006 | `enqueueProgramIndexByID` callers (counters, project sync, member username refresh). The funding stats sync records nothing (contracts/audit-events.md) become reindex paths |
 | A reindex for a resource with no revision row writes nothing and never fails the transaction | FR-015, research R4 | Capture helper. Integration test in `audit_capture_integration_test.go` |
 | Terms created by program enrollment each get a `created` event | FR-001 | `ProgramRepository.CreateEnrollment` |
 | Bulk term edits in a program update record one event per term added, changed or removed | FR-001 | `replaceOpenTerms`, called by `ProgramRepository.Update` |
@@ -190,9 +192,15 @@ Rows are matched in order, and the first match wins. "By the member" means
 | updated | `requested`/`pending` → `approved` | Request approved | no |
 | updated | `invited` → `declined` | Declined invitation | yes |
 | updated | `requested`/`pending` → `declined` | Request declined | no |
-| updated | any → `withdrawn` | Withdrew | yes |
+| updated | `requested`/`pending` → `withdrawn` | Withdrew | yes |
+| updated | `approved` → `withdrawn` | Removed | no |
 | updated | other | Changed (field diff) | no |
 | deleted | any → | Removed | no |
+
+A mentor can withdraw only a `requested` or `pending` membership (`selfWithdrawableStatuses` in
+`internal/service/program_member_service.go`). `approved` → `withdrawn` is the admin edge in
+`memberTransitions`, which removes an active mentor. It is labelled "Removed" and never hidden,
+even when the admin removes their own mentor membership (spec Story 2, scenario 3).
 
 The "any → `approved`, by the member" row covers both kinds of acceptance:
 

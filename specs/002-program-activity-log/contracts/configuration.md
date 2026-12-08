@@ -33,7 +33,7 @@ required combination gets a guard in `charts/lfx-mentorship-backend/templates/va
 | `audit-bootstrap --dry-run` | Count rows per type, and list rows whose envelope would exceed the size limit. Writes nothing |
 | `audit-bootstrap` | Append one `backfill` event per existing program, term and member that has none. Safe to run again |
 | `audit-bootstrap --refresh` | For re-adoption after a rollback: advance every row's revision by one, and append a fresh `backfill` (new event ID, current state) for every row, including rows that already had one |
-| `audit-bootstrap --verify` | Delivery check only: compare source row counts with `sent` backfill rows per type, and list any gaps. A `sent` row proves a JetStream PubAck, not that the indexer applied it |
+| `audit-bootstrap --verify` | Delivery check only. For every existing row, the **newest** `backfill` event for that resource must be `sent` and must carry the resource's current revision in `audit_resource_revisions`. Lists any row that fails, per type. After `--refresh`, an older `sent` backfill therefore cannot hide a newer one that is still pending. A `sent` row proves a JetStream PubAck, not that the indexer applied it |
 | `outbox-repair audit --event-id <id>` | Requeue one retained audit event, `dead_letter` or `sent`, with its original event ID and content. The relay attaches fresh authentication |
 | `outbox-repair audit --program <uid> --since <time>` | Requeue every retained event for a program from that time, to reconcile after an indexer exhausted-delivery alert |
 

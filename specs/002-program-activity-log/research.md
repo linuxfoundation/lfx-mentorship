@@ -72,7 +72,7 @@ Sources:
 
   The no-row rule matters during the rollout. While writes to the three types are paused,
   other writes keep refreshing them: application decisions (program counters), the
-  funding-stats and project-sync CronJobs, and sign-in upserts (member usernames). Before the
+  project-sync CronJob, and sign-in upserts (member usernames). Before the
   bootstrap reaches a row, such a refresh has no revision to copy. Recording nothing is safe,
   because the bootstrap's `backfill` carries the row's latest projection. Failing would break
   application writes during the window. Initializing the revision early would collide with the
@@ -168,11 +168,14 @@ Sources:
 
 - **Decision**: Three closed schemas, `mentorship_program.v1`, `mentorship_program_term.v1` and
   `mentorship_program_member.v1`. The fields are in [data-model.md](./data-model.md).
-  - **Program**: the fields an admin edits in the admin page (name, slug, status, paid and
-    application settings, description, logo, links, code of conduct, skills, task templates,
-    project UID).
+  - **Program**: every field Self Serve sends on a program update and the backend persists.
+    That is name, slug, status, paid and application settings, description, logo, links, code
+    of conduct, skills, task templates, project UID, `industry` (the "Technologies") and
+    `cii_project_id`. Self Serve's program-update mapper
+    (`apps/lfx-one/src/server/helpers/mentorship-enroll.helper.ts`) sends the last two, so
+    leaving them out would let an edit to either go unrecorded (FR-001).
   - **Excluded from the program**: copied project metadata, counters, the amount raised,
-    `discover_sort_rank`, and the legacy fields `industry`, `color`, `lfid` and `cii_project_id`.
+    `discover_sort_rank`, and the legacy fields `color` and `lfid`.
   - **Term**: name, status and the four dates. `active_users` is excluded.
   - **Member**: member type, status and the LF username (null for an email invite). No email
     address.
@@ -182,8 +185,8 @@ Sources:
 - **Alternatives**: full-row snapshots. Rejected by the contract ("Never install a permit-all
   callback").
 - **Risk**: schema versions are immutable once adopted. Before #502 merges the policy, confirm
-  with Product that no excluded field is edited in Self Serve. If one is, adding it later needs a
-  `v2` schema.
+  with Product that none of the remaining excluded fields (`color`, `lfid`,
+  `discover_sort_rank`) is edited in Self Serve. If one is, adding it later needs a `v2` schema.
 
 ## R11. Switches and pausing writes
 
@@ -248,8 +251,9 @@ Sources:
   `backfill` event: no content, the current projection, the scope, and the
   `service:<AUDIT_SERVICE_ACTOR>` actor. The dry run reports counts, and rows whose envelope
   exceeds the size limit, without writing.
-  - **`--verify` is a delivery check only.** It compares source row counts with `sent` backfill
-    rows. A `sent` row proves a JetStream PubAck, not that the indexer applied the revision
+  - **`--verify` is a delivery check only.** For every existing row, the newest `backfill`
+    event for that resource must be `sent` and must carry the resource's current revision. That
+    scopes the check to the latest bootstrap or refresh run, not to any old `sent` backfill. A `sent` row proves a JetStream PubAck, not that the indexer applied the revision
     metadata. Writes stay paused until the gate in
     [contracts/configuration.md](./contracts/configuration.md#gate-before-unpausing-writes) holds:
     no indexer handler or exhausted-delivery errors for Mentorship subjects, the platform team's
