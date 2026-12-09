@@ -142,6 +142,15 @@ func TestAuditBootstrapIntegration_RegistersEachRowOnce(t *testing.T) {
 	if n := len(auditEvents(t, pool)); n != 4 {
 		t.Fatalf("second run left %d events; want 4", n)
 	}
+
+	// A dry run still builds the rows that are already registered, as a refresh would.
+	dry := runBootstrap(t, b, BootstrapOptions{DryRun: true})
+	if len(dry.Skipped) != 0 || dry.Registered[domain.AuditObjectProgramTerm] != 2 || dry.Registered[domain.AuditObjectProgram] != 1 {
+		t.Fatalf("dry run after a run = %+v; want every row built", dry)
+	}
+	if n := len(auditEvents(t, pool)); n != 4 {
+		t.Fatalf("dry run left %d events; want 4", n)
+	}
 }
 
 func TestAuditBootstrapIntegration_DryRunWritesNothing(t *testing.T) {

@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/db"
 )
@@ -90,6 +91,18 @@ func checkSettings(m mode, settings audit.Settings) error {
 	return nil
 }
 
+// dryRunActor attributes the events a dry run builds when no service actor is configured. The
+// builder rejects an empty actor, and a dry run writes nothing, so this name is never recorded.
+const dryRunActor domain.AuditActor = "service:audit-bootstrap-dry-run"
+
+// bootstrapActor is the service actor, or for a dry run before one is configured, dryRunActor.
+func bootstrapActor(m mode, settings audit.Settings) domain.AuditActor {
+	if m == modeDryRun && settings.ServiceActor == "" {
+		return dryRunActor
+	}
+	return settings.ServiceActor
+}
+
 func run(logger *slog.Logger, args []string) error {
 	m, err := parseMode(args)
 	if err != nil {
@@ -113,7 +126,7 @@ func run(logger *slog.Logger, args []string) error {
 	}
 	defer pool.Close()
 
-	bootstrapper := db.NewAuditBootstrapper(pool, audit.NewBuilder(audit.DefaultSchemas()...), settings.ServiceActor)
+	bootstrapper := db.NewAuditBootstrapper(pool, audit.NewBuilder(audit.DefaultSchemas()...), bootstrapActor(m, settings))
 	logger.Info("audit-bootstrap starting", "mode", m)
 
 	if m == modeVerify {

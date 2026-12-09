@@ -149,7 +149,8 @@ func (b *AuditBootstrapper) registerOne(ctx context.Context, objectType domain.A
 	if err != nil || source == nil {
 		return false, nil, err // a row deleted since the page was read is simply gone
 	}
-	if !opts.Refresh {
+	// A dry run builds every row, registered or not: --refresh, which it previews, rebuilds them all.
+	if !opts.Refresh && !opts.DryRun {
 		var registered bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_outbox WHERE object_type = $1 AND object_uid = $2 AND origin = 'backfill')`,
 			objectType, id).Scan(&registered); err != nil {
