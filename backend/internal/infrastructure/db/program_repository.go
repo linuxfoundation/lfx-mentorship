@@ -1242,6 +1242,10 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	membersBefore, err := loadProgramMembersForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
 	applicationIDs, taskIDs, err := descendantIDsForProgram(ctx, tx, id)
 	if err != nil {
 		return err
@@ -1285,6 +1289,11 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 	}
 	for _, term := range termsBefore {
 		if err := recordTermChange(ctx, tx, r.audit, audit.ActionDeleted, term, nil); err != nil {
+			return err
+		}
+	}
+	for _, member := range membersBefore {
+		if err := recordMemberChange(ctx, tx, r.audit, audit.ActionDeleted, member, nil); err != nil {
 			return err
 		}
 	}

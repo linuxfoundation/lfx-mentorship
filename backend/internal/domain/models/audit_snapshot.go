@@ -134,3 +134,22 @@ func snapshotTime(t *time.Time) *string {
 	formatted := t.UTC().Format(time.RFC3339Nano)
 	return &formatted
 }
+
+// ProgramMemberSnapshot is the closed mentorship_program_member.v1 snapshot. It holds no email
+// address; username is null for an invitation sent by email to someone with no LF account.
+type ProgramMemberSnapshot struct {
+	MemberType string  `json:"member_type"`
+	Status     *string `json:"status"`
+	Username   *string `json:"username"`
+}
+
+// NewProgramMemberSnapshot builds the snapshot of a membership; username is the member's LF
+// username, or nil for an email invitation.
+func NewProgramMemberSnapshot(member *ProgramMember, username *string) ProgramMemberSnapshot {
+	var status *string
+	if member.Status != nil {
+		s := string(*member.Status)
+		status = &s
+	}
+	return ProgramMemberSnapshot{MemberType: string(member.MemberType), Status: status, Username: username}
+}
