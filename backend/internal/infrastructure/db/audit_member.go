@@ -28,14 +28,23 @@ func memberState(ctx context.Context, tx pgx.Tx, capture *AuditCapture, member *
 	if !capture.Enabled() || member == nil {
 		return nil, nil
 	}
+	username, err := memberUsername(ctx, tx, member)
+	if err != nil {
+		return nil, err
+	}
+	return &memberAuditState{member: member, username: username}, nil
+}
+
+// memberUsername reads the LF username of a membership's user; an email invitation has none.
+func memberUsername(ctx context.Context, tx pgx.Tx, member *models.ProgramMember) (*string, error) {
 	if member.UserID == "" {
-		return &memberAuditState{member: member}, nil
+		return nil, nil
 	}
 	var lfid *string
 	if err := tx.QueryRow(ctx, `SELECT lfid FROM users WHERE id = $1`, member.UserID).Scan(&lfid); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("load LF username of member %s: %w", member.ID, err)
 	}
-	return &memberAuditState{member: member, username: lfid}, nil
+	return lfid, nil
 }
 
 // loadMemberState reads and locks a membership in tx for an audit event.

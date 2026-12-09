@@ -1,0 +1,70 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+#
+# Runs `/app/audit-bootstrap` in auditBootstrapJob.mode after the sync that
+# enables it, for the audit cutover (specs/002-program-activity-log/quickstart.md
+# §3). It is off by default and is meant to be turned on for one sync per step,
+# then off again.
+#
+# A post hook runs after the Deployment, so the API pods already carry the audit
+# settings the bootstrap relies on (capture on, writes paused). Each release and
+# mode gets its own Job name so Helm never reuses a completed one. The Job only
+# needs the database connection, so it mounts no audit token: dispatch stays with
+# the API's relay.
+{{- if .Values.auditBootstrapJob.enabled }}
+{{- $mode := .Values.auditBootstrapJob.mode }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-audit-bootstrap-%s-%v" (include "lfx-v2-mentorship-service.fullname" .) $mode .Release.Revision | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "lfx-v2-mentorship-service.labels" . | nindent 4 }}
+    app.kubernetes.io/component: audit-bootstrap
+    tags.datadoghq.com/service: {{ include "lfx-v2-mentorship-service.name" . }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.auditBootstrapJob.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.auditBootstrapJob.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "lfx-v2-mentorship-service.name" . }}
+        app.kubernetes.io/component: audit-bootstrap
+        tags.datadoghq.com/service: {{ include "lfx-v2-mentorship-service.name" . }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "lfx-v2-mentorship-service.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: audit-bootstrap
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/audit-bootstrap"]
+          {{- if ne $mode "run" }}
+          args: [{{ printf "--%s" $mode | quote }}]
+          {{- end }}
+          env:
+            {{- include "lfx-v2-mentorship-service.auditEnv" (dict "root" . "dispatch" false) | nindent 12 }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "lfx-v2-mentorship-service.fullname" . }}-config
+            - secretRef:
+                name: {{ .Values.secretName }}
+          resources:
+            {{- toYaml .Values.auditBootstrapJob.resources | nindent 12 }}
+{{- end }}
