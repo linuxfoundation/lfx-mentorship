@@ -73,15 +73,22 @@ func appendAuditEvent(ctx context.Context, tx pgx.Tx, record domain.AuditOutboxR
 }
 
 // auditOutboxDeadLetterStaleQuery dead-letters in-flight rows whose relay stopped after the last
-// allowed attempt ($1 is the attempt limit).
+// allowed attempt ($1 is the attempt limit). Rows another transaction holds are skipped, not
+// waited on, so cleanup never blocks the claim that follows it.
 const auditOutboxDeadLetterStaleQuery = `
-	WITH stale_dead AS (
-		UPDATE audit_outbox
-		SET state = 'dead_letter', claimed_at = NULL, last_error = 'relay stopped while in flight'
+	WITH stale AS (
+		SELECT id
+		FROM audit_outbox
 		WHERE state = 'in_flight'
 		  AND claimed_at < NOW() - INTERVAL '` + auditOutboxStaleClaim + `'
 		  AND attempts >= $1
-		RETURNING id
+		FOR UPDATE SKIP LOCKED
+	), stale_dead AS (
+		UPDATE audit_outbox o
+		SET state = 'dead_letter', claimed_at = NULL, last_error = 'relay stopped while in flight'
+		FROM stale
+		WHERE o.id = stale.id
+		RETURNING o.id
 	)
 	SELECT COUNT(*) FROM stale_dead`
 

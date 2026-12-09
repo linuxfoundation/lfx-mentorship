@@ -4,6 +4,7 @@
 package audit_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -244,5 +245,28 @@ func TestSchemaRejectsNullStringArrayElements(t *testing.T) {
 		if err := schema.Validate(json.RawMessage(snapshot)); err == nil {
 			t.Errorf("%s accepted; want a rejection", snapshot)
 		}
+	}
+}
+
+func TestEnvelopeAcceptsJSONBWhitespaceNearTheLimit(t *testing.T) {
+	builder := audit.NewBuilder(testSchema)
+	event := testEvent(audit.ActionUpdated, domain.AuditOriginMutation)
+	// Many small array elements: compact, the message fits with authorization headroom; with the
+	// whitespace a JSONB column adds on read-back, it is well over 1 MiB.
+	items := make([]int, 400_000)
+	event.Data = map[string]any{"id": testUID, "items": items}
+	message, err := builder.Build(event)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	var spaced bytes.Buffer
+	if err := json.Indent(&spaced, message, "", " "); err != nil {
+		t.Fatal(err)
+	}
+	if spaced.Len() <= 1<<20 {
+		t.Fatalf("test setup: spaced message is %d bytes; want it over 1 MiB", spaced.Len())
+	}
+	if _, err := builder.Envelope(domain.AuditObjectProgramTerm, spaced.Bytes(), "Bearer service-token"); err != nil {
+		t.Fatalf("Envelope of the read-back form: %v", err)
 	}
 }

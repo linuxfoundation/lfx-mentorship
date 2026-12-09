@@ -290,3 +290,41 @@ func TestAuditOutboxIntegration_ReleaseGivesBackTheAttempt(t *testing.T) {
 		t.Fatalf("second Release = (%v, %v); want no change", ok, err)
 	}
 }
+
+func TestAuditOutboxIntegration_StaleCleanupSkipsLockedRows(t *testing.T) {
+	pool := integrationPool(t)
+	repo := NewAuditOutboxRepository(pool)
+	repo.SetMaxAttempts(3)
+	ids := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 2)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE audit_outbox SET state = 'in_flight', attempts = 3, claimed_at = NOW() - interval '10 minutes' WHERE event_id = $1`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	// Another transaction holds the exhausted stale row.
+	holder, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, `SELECT id FROM audit_outbox WHERE event_id = $1 FOR UPDATE`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	records, err := repo.Claim(claimCtx, 10, false)
+	if err != nil {
+		t.Fatalf("Claim blocked or failed while a stale row was locked: %v", err)
+	}
+	if len(records) != 1 || records[0].EventID != ids[1] {
+		t.Fatalf("claimed = %+v; want the ready row %s", records, ids[1])
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Claim(ctx, 10, false); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := auditState(t, pool, ids[0]); state != "dead_letter" {
+		t.Fatalf("stale row after the lock is released = %s; want dead_letter", state)
+	}
+}

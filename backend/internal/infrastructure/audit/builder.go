@@ -7,6 +7,7 @@
 package audit
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,7 +144,13 @@ func (b *Builder) Build(event Event) (json.RawMessage, error) {
 // Envelope restores a frozen message and attaches fresh dispatch authorization, returning the
 // wire payload. The stored message itself is never changed.
 func (b *Builder) Envelope(objectType domain.AuditObjectType, message json.RawMessage, authorization string) ([]byte, error) {
-	restored, err := types.RestoreMessageV2(message, string(objectType), b.Validator())
+	// The message is read back from a JSONB column, whose text form adds whitespace. The SDK checks
+	// its raw input against the 1 MiB limit, so compact it first: Build measured the compact form.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, message); err != nil {
+		return nil, fmt.Errorf("restore audit message: invalid JSON")
+	}
+	restored, err := types.RestoreMessageV2(compact.Bytes(), string(objectType), b.Validator())
 	if err != nil {
 		return nil, fmt.Errorf("restore audit message: %w", err)
 	}
