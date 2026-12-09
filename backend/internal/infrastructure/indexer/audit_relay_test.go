@@ -28,6 +28,7 @@ type auditOutboxStub struct {
 	backfillOnly bool
 	sent         []string
 	retried      []string
+	released     []string
 	retryReason  string
 	deadLetter   bool
 	prunedBefore time.Time
@@ -48,6 +49,10 @@ func (s *auditOutboxStub) MarkRetry(_ context.Context, record domain.AuditOutbox
 	s.retried = append(s.retried, record.EventID)
 	s.retryReason = reason
 	return true, s.deadLetter, nil
+}
+func (s *auditOutboxStub) Release(_ context.Context, record domain.AuditOutboxRecord) (bool, error) {
+	s.released = append(s.released, record.EventID)
+	return true, nil
 }
 func (s *auditOutboxStub) Requeue(context.Context, string) (bool, error) { return false, nil }
 func (s *auditOutboxStub) RequeueProgramSince(context.Context, string, time.Time) (int64, error) {
@@ -193,5 +198,43 @@ func TestAuditRelayPrunesSentRowsPastRetention(t *testing.T) {
 	}
 	if want := now.Add(-72 * time.Hour); !outbox.prunedBefore.Equal(want) {
 		t.Fatalf("pruned before %v; want %v", outbox.prunedBefore, want)
+	}
+}
+
+func TestAuditRelayRereadsTheTokenBeforeEachDelivery(t *testing.T) {
+	builder := audit.NewBuilder()
+	outbox := &auditOutboxStub{}
+	outbox.records = []domain.AuditOutboxRecord{
+		reindexRecord(t, builder, "event-a"), reindexRecord(t, builder, "event-b"), reindexRecord(t, builder, "event-c"),
+	}
+	pub := &publisherStub{}
+	relay, logs := newTestAuditRelay(outbox, pub, "", nil, audit.Settings{MutationDispatchEnabled: true})
+	reads := 0
+	relay.readFile = func(string) ([]byte, error) {
+		reads++
+		// The token is there for the pre-claim check and the first delivery, then removed.
+		if reads <= 2 {
+			return []byte("rotating-token"), nil
+		}
+		return nil, fs.ErrNotExist
+	}
+	if err := relay.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox.sent) != 1 || outbox.sent[0] != "event-a" {
+		t.Fatalf("sent = %v; want only event-a", outbox.sent)
+	}
+	if len(outbox.released) != 2 || outbox.released[0] != "event-b" || len(outbox.retried) != 0 {
+		t.Fatalf("released = %v retried = %v; want b and c released without using a retry", outbox.released, outbox.retried)
+	}
+	if !strings.Contains(logs.String(), "audit relay paused") {
+		t.Fatal("the pause was not logged")
+	}
+}
+
+func TestAuditRelayCapsTheBatchToTheClaimLease(t *testing.T) {
+	relay := NewAuditRelay(&auditOutboxStub{}, &publisherStub{}, audit.NewBuilder(), audit.Settings{}, 50)
+	if relay.batch != auditMaxBatch {
+		t.Fatalf("batch = %d; want the %d cap", relay.batch, auditMaxBatch)
 	}
 }

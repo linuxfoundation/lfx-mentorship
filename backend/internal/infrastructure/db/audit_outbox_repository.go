@@ -88,6 +88,7 @@ const auditOutboxDeadLetterStaleQuery = `
 // auditOutboxClaimQuery marks up to $1 due or stale rows in flight ($2 is the attempt limit;
 // $3 limits the claim to backfill rows). Backfill rows go first, so a resource's starting state
 // reaches the indexer before its later events; within an origin, rows go in capture order.
+// UPDATE ... RETURNING does not keep the CTE's order, so the final SELECT restores it.
 const auditOutboxClaimQuery = `
 	WITH claimed AS (
 		SELECT id
@@ -101,12 +102,18 @@ const auditOutboxClaimQuery = `
 		FOR UPDATE SKIP LOCKED
 		LIMIT $1
 	)
-	UPDATE audit_outbox o
-	SET state = 'in_flight', claimed_at = NOW(), attempts = o.attempts + 1, last_error = NULL
-	FROM claimed
-	WHERE o.id = claimed.id
-	RETURNING o.id, o.event_id, o.object_type, o.object_uid, o.program_uid, o.origin,
-	          o.resource_revision, o.message, o.attempts, o.claimed_at, o.created_on`
+	, updated AS (
+		UPDATE audit_outbox o
+		SET state = 'in_flight', claimed_at = NOW(), attempts = o.attempts + 1, last_error = NULL
+		FROM claimed
+		WHERE o.id = claimed.id
+		RETURNING o.id, o.event_id, o.object_type, o.object_uid, o.program_uid, o.origin,
+		          o.resource_revision, o.message, o.attempts, o.claimed_at, o.created_on
+	)
+	SELECT id, event_id, object_type, object_uid, program_uid, origin,
+	       resource_revision, message, attempts, claimed_at, created_on
+	FROM updated
+	ORDER BY (origin <> 'backfill'), id`
 
 // Claim marks up to limit due rows in flight.
 func (r *AuditOutboxRepository) Claim(ctx context.Context, limit int, backfillOnly bool) ([]domain.AuditOutboxRecord, error) {
@@ -179,6 +186,20 @@ func (r *AuditOutboxRepository) MarkRetry(ctx context.Context, record domain.Aud
 		return false, false, fmt.Errorf("mark audit event %s for retry: %w", record.EventID, err)
 	}
 	return true, state == domain.AuditOutboxDeadLetter, nil
+}
+
+// Release returns a claimed row this relay never attempted to pending, giving back the attempt the
+// claim counted, so a pause (for example a missing token) does not use up its retries.
+func (r *AuditOutboxRepository) Release(ctx context.Context, record domain.AuditOutboxRecord) (bool, error) {
+	command, err := r.pool.Exec(ctx, `
+		UPDATE audit_outbox
+		SET state = 'pending', attempts = GREATEST(attempts - 1, 0), claimed_at = NULL, next_attempt_at = NOW()
+		WHERE id = $1 AND state = 'in_flight' AND claimed_at IS NOT DISTINCT FROM $2`,
+		record.ID, record.ClaimedAt)
+	if err != nil {
+		return false, fmt.Errorf("release audit event %s: %w", record.EventID, err)
+	}
+	return command.RowsAffected() == 1, nil
 }
 
 // backoff doubles the base delay with each attempt, up to auditOutboxMaxBackoff.

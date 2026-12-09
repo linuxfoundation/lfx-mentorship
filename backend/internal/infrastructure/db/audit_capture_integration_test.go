@@ -14,6 +14,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-indexer-service/pkg/types"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 )
 
@@ -246,5 +247,47 @@ func TestAuditCaptureIntegration_CaptureOffAndLegacyFence(t *testing.T) {
 				t.Fatalf("audit rows = %d, index rows = %d; want %d and %d", len(got), indexed, tc.wantOutbox, tc.wantIndexed)
 			}
 		})
+	}
+}
+
+func TestAuditCaptureIntegration_PausedWritesAreRefused(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	paused := captureForTest(audit.Settings{WritesPaused: true})
+	ctx := captureCtx()
+
+	programs := NewProgramRepository(pool)
+	programs.SetAuditCapture(paused)
+	name := "Renamed while paused"
+	if _, _, err := programs.Update(ctx, fixture.ProgramID, models.ProgramUpdateInput{Name: &name}, models.PrerequisiteChanges{}); !errors.Is(err, domain.ErrWritesPaused) {
+		t.Fatalf("program Update = %v; want ErrWritesPaused", err)
+	}
+	if err := programs.Delete(ctx, fixture.ProgramID); !errors.Is(err, domain.ErrWritesPaused) {
+		t.Fatalf("program Delete = %v; want ErrWritesPaused", err)
+	}
+	terms := NewProgramTermRepository(pool)
+	terms.SetAuditCapture(paused)
+	if err := terms.Delete(ctx, fixture.ClosedTerm); !errors.Is(err, domain.ErrWritesPaused) {
+		t.Fatalf("term Delete = %v; want ErrWritesPaused", err)
+	}
+	members := NewProgramMemberRepository(pool)
+	members.SetAuditCapture(paused)
+	if err := members.Delete(ctx, "00000000-0000-0000-0000-000000000020"); !errors.Is(err, domain.ErrWritesPaused) {
+		t.Fatalf("member Delete = %v; want ErrWritesPaused", err)
+	}
+	var programName string
+	var termStatus string
+	var memberCount int
+	if err := pool.QueryRow(context.Background(), `SELECT name FROM programs WHERE id = $1`, fixture.ProgramID).Scan(&programName); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(context.Background(), `SELECT status FROM program_terms WHERE id = $1`, fixture.ClosedTerm).Scan(&termStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM program_members WHERE program_id = $1`, fixture.ProgramID).Scan(&memberCount); err != nil {
+		t.Fatal(err)
+	}
+	if programName != "Fixture Program" || termStatus != "closed" || memberCount != 1 {
+		t.Fatalf("a paused write changed data: name=%q term=%q members=%d", programName, termStatus, memberCount)
 	}
 }

@@ -895,6 +895,9 @@ func (r *ProgramRepository) loadCatalogMentors(ctx context.Context, ids []string
 
 // Create inserts a new program and returns the persisted record.
 func (r *ProgramRepository) Create(ctx context.Context, input models.ProgramCreateInput) (*models.Program, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.Create")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -969,6 +972,9 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 }
 
 func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.ProgramEnrollmentInput) (*models.Program, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.CreateEnrollment")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -1014,6 +1020,9 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 // Update patches the program, applies changes to the prerequisite tasks of its pending mentee
 // applications, and returns the updated record and the applications it flagged tasks_submitted.
 func (r *ProgramRepository) Update(ctx context.Context, id string, input models.ProgramUpdateInput, changes models.PrerequisiteChanges) (*models.Program, []string, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.Update")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.program_id", id))
@@ -1157,6 +1166,9 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 
 // Delete removes the program with the given ID.
 func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.Delete")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -1361,6 +1373,9 @@ func replaceProgramSkills(ctx context.Context, tx pgx.Tx, programID string, skil
 
 // AddSkill inserts a new skill for a program.
 func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, input models.ProgramSkillCreateInput) (*models.ProgramSkill, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.AddSkill")
 	defer span.End()
 
@@ -1398,6 +1413,9 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 
 // DeleteSkill removes a skill scoped to its owning program.
 func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.DeleteSkill")
 	defer span.End()
 

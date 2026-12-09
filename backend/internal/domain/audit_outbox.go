@@ -102,6 +102,8 @@ type AuditOutboxRepository interface {
 	// MarkRetry schedules a claimed row for another attempt, or dead-letters it at the attempt
 	// limit. reason is the error class and message, never payload values.
 	MarkRetry(ctx context.Context, record AuditOutboxRecord, reason string) (acknowledged, deadLettered bool, err error)
+	// Release returns a claimed row that was never attempted to pending without using an attempt.
+	Release(ctx context.Context, record AuditOutboxRecord) (bool, error)
 	// Requeue returns one retained dead_letter or sent event to pending with its original bytes.
 	Requeue(ctx context.Context, eventID string) (bool, error)
 	// RequeueProgramSince returns every retained event for a program captured at or after since.

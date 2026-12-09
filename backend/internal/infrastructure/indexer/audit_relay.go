@@ -33,10 +33,12 @@ var (
 )
 
 const (
-	// maxAuditAuthorizationBytes caps the dispatch credential, Bearer prefix included.
-	maxAuditAuthorizationBytes = 64 << 10
-	auditPruneInterval         = time.Minute
-	auditPruneBatch            = 1000
+	auditPruneInterval = time.Minute
+	auditPruneBatch    = 1000
+	// auditMaxBatch keeps one round inside the outbox's five-minute claim lease even when every
+	// publish runs to its timeout (20 x 10s plus bookkeeping), so another replica never retakes a
+	// row this relay still holds.
+	auditMaxBatch = 20
 )
 
 // envelopeBuilder attaches fresh dispatch authorization to a frozen audit message.
@@ -66,8 +68,8 @@ type AuditRelay struct {
 // NewAuditRelay returns a relay for the given switches: it delivers backfill rows only until
 // mutation dispatch is on.
 func NewAuditRelay(outbox domain.AuditOutboxRepository, conn publisher, builder envelopeBuilder, settings audit.Settings, batch int) *AuditRelay {
-	if batch <= 0 {
-		batch = 50
+	if batch <= 0 || batch > auditMaxBatch {
+		batch = auditMaxBatch
 	}
 	return &AuditRelay{
 		outbox:         outbox,
@@ -107,26 +109,19 @@ func (r *AuditRelay) authorization() (string, error) {
 		return "", errors.New("audit token file is empty")
 	}
 	authorization := "Bearer " + token
-	if len(authorization) > maxAuditAuthorizationBytes {
+	if len(authorization) > audit.MaxAuthorizationBytes {
 		return "", errors.New("audit token exceeds the authorization size limit")
 	}
 	return authorization, nil
 }
 
-// RunOnce delivers one batch. A missing credential pauses delivery without claiming anything, so
-// events stay pending until the token is mounted again.
+// RunOnce delivers one batch. The token is read before each delivery, so a rotated or removed
+// token takes effect at once. A missing credential pauses delivery: nothing is claimed, and rows
+// claimed in this round but not yet attempted are released without using an attempt.
 func (r *AuditRelay) RunOnce(ctx context.Context) error {
 	r.prune(ctx)
-	authorization, err := r.authorization()
-	if err != nil {
-		auditRelayTokenUnavailable.Add(1)
-		if !r.tokenMissing.Swap(true) {
-			r.logger.ErrorContext(ctx, "audit relay paused: no usable service token; events stay pending", "reason", err.Error())
-		}
+	if _, ok := r.currentAuthorization(ctx); !ok {
 		return nil
-	}
-	if r.tokenMissing.Swap(false) {
-		r.logger.InfoContext(ctx, "audit relay resumed: service token available")
 	}
 	records, err := r.outbox.Claim(ctx, r.batch, r.backfillOnly)
 	if err != nil {
@@ -135,12 +130,43 @@ func (r *AuditRelay) RunOnce(ctx context.Context) error {
 	}
 	auditRelayClaimed.Add(int64(len(records)))
 	var firstErr error
-	for _, record := range records {
+	for i, record := range records {
+		authorization, ok := r.currentAuthorization(ctx)
+		if !ok {
+			r.release(ctx, records[i:])
+			break
+		}
 		if err := r.deliver(ctx, record, authorization); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
+}
+
+// currentAuthorization reads the token, logging the pause once and the resumption once.
+func (r *AuditRelay) currentAuthorization(ctx context.Context) (string, bool) {
+	authorization, err := r.authorization()
+	if err != nil {
+		auditRelayTokenUnavailable.Add(1)
+		if !r.tokenMissing.Swap(true) {
+			r.logger.ErrorContext(ctx, "audit relay paused: no usable service token; events stay pending", "reason", err.Error())
+		}
+		return "", false
+	}
+	if r.tokenMissing.Swap(false) {
+		r.logger.InfoContext(ctx, "audit relay resumed: service token available")
+	}
+	return authorization, true
+}
+
+// release hands back claimed rows that were never attempted.
+func (r *AuditRelay) release(ctx context.Context, records []domain.AuditOutboxRecord) {
+	for _, record := range records {
+		if _, err := r.outbox.Release(ctx, record); err != nil {
+			r.logger.ErrorContext(ctx, "release unattempted audit event failed; it is retaken after the claim lease",
+				"event_id", record.EventID, "error", err.Error())
+		}
+	}
 }
 
 func (r *AuditRelay) deliver(ctx context.Context, record domain.AuditOutboxRecord, authorization string) error {

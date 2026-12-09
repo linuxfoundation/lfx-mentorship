@@ -36,6 +36,9 @@ func NewFileRepository(pool *pgxpool.Pool) *FileRepository {
 
 // ReplaceProgramLogo implements domain.FileRepository.
 func (r *FileRepository) ReplaceProgramLogo(ctx context.Context, rep domain.FileReplacement) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := fileTracer.Start(ctx, "db.files.ReplaceProgramLogo")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.program_id", rep.RowID))
@@ -86,6 +89,9 @@ func (r *FileRepository) ReplaceTaskFile(ctx context.Context, rep domain.FileRep
 
 // ClearProgramLogo implements domain.FileRepository.
 func (r *FileRepository) ClearProgramLogo(ctx context.Context, programID, previous string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := fileTracer.Start(ctx, "db.files.ClearProgramLogo")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.program_id", programID))

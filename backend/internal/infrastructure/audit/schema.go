@@ -86,9 +86,16 @@ func validateValue(path string, field Field, raw json.RawMessage) error {
 			return fmt.Errorf("%s must be a boolean", path)
 		}
 	case KindStringArray:
-		var values []string
-		if json.Unmarshal(raw, &values) != nil {
+		// Decode element by element: unmarshalling into []string would turn a null element into "".
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil {
 			return fmt.Errorf("%s must be an array of strings", path)
+		}
+		for i, item := range items {
+			var value string
+			if bytes.Equal(bytes.TrimSpace(item), []byte("null")) || json.Unmarshal(item, &value) != nil {
+				return fmt.Errorf("%s[%d] must be a string", path, i)
+			}
 		}
 	case KindObjectArray:
 		var items []map[string]json.RawMessage

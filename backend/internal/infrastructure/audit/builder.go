@@ -22,6 +22,14 @@ import (
 // Publisher is Mentorship's audit publisher namespace. The indexer's policy entry must use it.
 const Publisher = "mentorship-service"
 
+// MaxAuthorizationBytes caps the dispatch credential, Bearer prefix included. Build reserves this
+// much of the 1 MiB envelope limit, so an event that fits at capture still fits once the relay
+// adds the credential.
+const MaxAuthorizationBytes = 64 << 10
+
+// authorizationHeaderOverhead covers the JSON around the credential: "headers":{"authorization":""}.
+const authorizationHeaderOverhead = 64
+
 // Action is the index action of an audit event.
 type Action string
 
@@ -122,7 +130,14 @@ func (b *Builder) Build(event Event) (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("audit event %s: %w", event.EventID, err)
 	}
-	return message.MarshalJSON()
+	payload, err := message.MarshalJSON()
+	if err != nil {
+		return nil, fmt.Errorf("audit event %s: %w", event.EventID, err)
+	}
+	if len(payload)+MaxAuthorizationBytes+authorizationHeaderOverhead > types.MaxAuditEnvelopeBytes {
+		return nil, fmt.Errorf("audit event %s: message leaves no room for dispatch authorization within the envelope size limit", event.EventID)
+	}
+	return payload, nil
 }
 
 // Envelope restores a frozen message and attaches fresh dispatch authorization, returning the

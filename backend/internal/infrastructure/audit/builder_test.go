@@ -224,3 +224,25 @@ func TestSnapshotsEqual(t *testing.T) {
 		t.Fatal("a null field is not an absent field")
 	}
 }
+
+func TestBuildReservesRoomForAuthorization(t *testing.T) {
+	builder := audit.NewBuilder(testSchema)
+	event := testEvent(audit.ActionUpdated, domain.AuditOriginMutation)
+	// Under the 1 MiB envelope limit on its own, but not with a full-size credential added.
+	event.Data = map[string]any{"id": testUID, "blob": strings.Repeat("x", 1<<20-audit.MaxAuthorizationBytes/2)}
+	if _, err := builder.Build(event); err == nil || !strings.Contains(err.Error(), "no room for dispatch authorization") {
+		t.Fatalf("Build = %v; want the authorization headroom error", err)
+	}
+}
+
+func TestSchemaRejectsNullStringArrayElements(t *testing.T) {
+	schema := audit.Schema{ObjectType: domain.AuditObjectProgram, Fields: map[string]audit.Field{"skills": {Kind: audit.KindStringArray}}}
+	if err := schema.Validate(json.RawMessage(`{"skills":["go","sql"]}`)); err != nil {
+		t.Fatalf("valid array rejected: %v", err)
+	}
+	for _, snapshot := range []string{`{"skills":[null]}`, `{"skills":["go",1]}`, `{"skills":"go"}`} {
+		if err := schema.Validate(json.RawMessage(snapshot)); err == nil {
+			t.Errorf("%s accepted; want a rejection", snapshot)
+		}
+	}
+}

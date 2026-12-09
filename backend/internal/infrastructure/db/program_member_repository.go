@@ -302,6 +302,9 @@ func (r *ProgramMemberRepository) ListByUser(ctx context.Context, userID string,
 
 // Create adds a member to a program.
 func (r *ProgramMemberRepository) Create(ctx context.Context, programID string, input models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programMemberTracer.Start(ctx, "db.program_members.Create")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -364,6 +367,9 @@ func (r *ProgramMemberRepository) FindEmailInvite(ctx context.Context, programID
 // cleanup racing an acceptance never removes the accepted membership. An email
 // invitation has no FGA tuple, so there is no marker to enqueue.
 func (r *ProgramMemberRepository) DeleteEmailInvite(ctx context.Context, id string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programMemberTracer.Start(ctx, "db.program_members.DeleteEmailInvite")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.member_id", id))
@@ -398,6 +404,9 @@ var claimReusableStatuses = []models.ProgramMemberStatus{
 // approved row is ErrConflict. An invitation that is gone, has a
 // user or is no longer invited is ErrInvalidStateTransition.
 func (r *ProgramMemberRepository) ClaimEmailInvite(ctx context.Context, id, userID string) (*models.ProgramMember, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programMemberTracer.Start(ctx, "db.program_members.ClaimEmailInvite")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.member_id", id), attribute.String("db.user_id", userID))
@@ -489,6 +498,9 @@ func (r *ProgramMemberRepository) UpdateIfStatus(ctx context.Context, id string,
 // update applies input to the row and enqueues its FGA and index markers.
 // A non-empty from requires the locked row's status to be one of from.
 func (r *ProgramMemberRepository) update(ctx context.Context, id string, input models.ProgramMemberUpdateInput, from []models.ProgramMemberStatus) (*models.ProgramMember, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin update program member transaction: %w", err)
@@ -542,6 +554,9 @@ func (r *ProgramMemberRepository) update(ctx context.Context, id string, input m
 
 // Delete removes a program member.
 func (r *ProgramMemberRepository) Delete(ctx context.Context, id string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programMemberTracer.Start(ctx, "db.program_members.Delete")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)

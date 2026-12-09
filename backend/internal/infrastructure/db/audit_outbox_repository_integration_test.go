@@ -20,8 +20,9 @@ import (
 
 const auditTestProgram = "00000000-0000-0000-0000-0000000000a1"
 
-// appendTestAuditEvents inserts n events of one origin and returns their event IDs.
-func appendTestAuditEvents(t *testing.T, pool *pgxpool.Pool, origin domain.AuditOrigin, n int) []string {
+// appendTestAuditEvents inserts n events of one origin and returns their event IDs. batch keeps
+// the IDs of separate calls in one test distinct.
+func appendTestAuditEvents(t *testing.T, pool *pgxpool.Pool, batch string, origin domain.AuditOrigin, n int) []string {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
@@ -31,7 +32,7 @@ func appendTestAuditEvents(t *testing.T, pool *pgxpool.Pool, origin domain.Audit
 	defer func() { _ = tx.Rollback(ctx) }()
 	ids := make([]string, 0, n)
 	for i := 0; i < n; i++ {
-		eventID := fmt.Sprintf("%s-%s-%03d", t.Name(), origin, i)
+		eventID := fmt.Sprintf("%s-%s-%s-%03d", t.Name(), batch, origin, i)
 		if len(eventID) > 120 {
 			eventID = eventID[len(eventID)-120:]
 		}
@@ -62,7 +63,7 @@ func auditState(t *testing.T, pool *pgxpool.Pool, eventID string) (state string,
 func TestAuditOutboxIntegration_ConcurrentClaimsDoNotOverlap(t *testing.T) {
 	pool := integrationPool(t)
 	repo := NewAuditOutboxRepository(pool)
-	appendTestAuditEvents(t, pool, domain.AuditOriginMutation, 20)
+	appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 20)
 
 	var mu sync.Mutex
 	seen := map[string]int{}
@@ -97,8 +98,8 @@ func TestAuditOutboxIntegration_ConcurrentClaimsDoNotOverlap(t *testing.T) {
 func TestAuditOutboxIntegration_BackfillFirstAndBackfillOnly(t *testing.T) {
 	pool := integrationPool(t)
 	repo := NewAuditOutboxRepository(pool)
-	mutations := appendTestAuditEvents(t, pool, domain.AuditOriginMutation, 2)
-	backfills := appendTestAuditEvents(t, pool, domain.AuditOriginBackfill, 2)
+	mutations := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 2)
+	backfills := appendTestAuditEvents(t, pool, "a", domain.AuditOriginBackfill, 2)
 
 	records, err := repo.Claim(context.Background(), 10, true)
 	if err != nil {
@@ -112,7 +113,7 @@ func TestAuditOutboxIntegration_BackfillFirstAndBackfillOnly(t *testing.T) {
 			t.Fatalf("MarkSent(%s) = (%v, %v)", record.EventID, ok, err)
 		}
 	}
-	appendTestAuditEvents(t, pool, domain.AuditOriginBackfill, 1)
+	appendTestAuditEvents(t, pool, "b", domain.AuditOriginBackfill, 1)
 	records, err = repo.Claim(context.Background(), 10, false)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +129,7 @@ func TestAuditOutboxIntegration_RetryThenDeadLetter(t *testing.T) {
 	repo.SetMaxAttempts(2)
 	repo.SetRetryDelay(time.Millisecond)
 	repo.clock = func() time.Time { return time.Now().Add(-time.Hour) } // retries are due at once
-	eventID := appendTestAuditEvents(t, pool, domain.AuditOriginMutation, 1)[0]
+	eventID := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 1)[0]
 
 	for attempt := 1; attempt <= 2; attempt++ {
 		records, err := repo.Claim(context.Background(), 1, false)
@@ -158,7 +159,7 @@ func TestAuditOutboxIntegration_RetryThenDeadLetter(t *testing.T) {
 func TestAuditOutboxIntegration_MarkSentRequiresTheCurrentClaim(t *testing.T) {
 	pool := integrationPool(t)
 	repo := NewAuditOutboxRepository(pool)
-	appendTestAuditEvents(t, pool, domain.AuditOriginMutation, 1)
+	appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 1)
 	records, err := repo.Claim(context.Background(), 1, false)
 	if err != nil || len(records) != 1 {
 		t.Fatalf("claim = (%v, %v)", records, err)
@@ -177,7 +178,7 @@ func TestAuditOutboxIntegration_MarkSentRequiresTheCurrentClaim(t *testing.T) {
 func TestAuditOutboxIntegration_PruneKeepsUnsentRows(t *testing.T) {
 	pool := integrationPool(t)
 	repo := NewAuditOutboxRepository(pool)
-	ids := appendTestAuditEvents(t, pool, domain.AuditOriginMutation, 4)
+	ids := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 4)
 	ctx := context.Background()
 	// ids[0]: old sent (pruned); ids[1]: recent sent; ids[2]: dead letter; ids[3]: pending.
 	for _, stmt := range []struct {
@@ -209,7 +210,7 @@ func TestAuditOutboxIntegration_PruneKeepsUnsentRows(t *testing.T) {
 func TestAuditOutboxIntegration_RequeueKeepsTheOriginalEvent(t *testing.T) {
 	pool := integrationPool(t)
 	repo := NewAuditOutboxRepository(pool)
-	ids := appendTestAuditEvents(t, pool, domain.AuditOriginMutation, 3)
+	ids := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 3)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `UPDATE audit_outbox SET state = 'sent', sent_on = NOW() WHERE event_id = $1`, ids[0]); err != nil {
 		t.Fatal(err)
@@ -240,5 +241,52 @@ func TestAuditOutboxIntegration_RequeueKeepsTheOriginalEvent(t *testing.T) {
 	}
 	if n, err := repo.RequeueProgramSince(ctx, auditTestProgram, time.Now().Add(-time.Hour)); err != nil || n != 3 {
 		t.Fatalf("RequeueProgramSince = (%d, %v); want 3", n, err)
+	}
+}
+
+func TestAuditOutboxIntegration_StaleClaimsAtTheAttemptLimit(t *testing.T) {
+	pool := integrationPool(t)
+	repo := NewAuditOutboxRepository(pool)
+	repo.SetMaxAttempts(3)
+	ids := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 2)
+	ctx := context.Background()
+	// A relay stopped after claiming both: one has an attempt left, the other used its last.
+	for i, attempts := range []int{2, 3} {
+		if _, err := pool.Exec(ctx, `UPDATE audit_outbox SET state = 'in_flight', attempts = $2, claimed_at = NOW() - interval '10 minutes' WHERE event_id = $1`, ids[i], attempts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := auditOutboxStaleDeadLettered.Value()
+	records, err := repo.Claim(ctx, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].EventID != ids[0] || records[0].Attempts != 3 {
+		t.Fatalf("claimed = %+v; want only %s, on its third attempt", records, ids[0])
+	}
+	if state, attempts := auditState(t, pool, ids[1]); state != "dead_letter" || attempts != 3 {
+		t.Fatalf("%s = %s/%d; want dead_letter after 3 attempts", ids[1], state, attempts)
+	}
+	if got := auditOutboxStaleDeadLettered.Value() - before; got != 1 {
+		t.Fatalf("stale dead-letter counter moved by %d; want 1", got)
+	}
+}
+
+func TestAuditOutboxIntegration_ReleaseGivesBackTheAttempt(t *testing.T) {
+	pool := integrationPool(t)
+	repo := NewAuditOutboxRepository(pool)
+	eventID := appendTestAuditEvents(t, pool, "a", domain.AuditOriginMutation, 1)[0]
+	records, err := repo.Claim(context.Background(), 1, false)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("claim = (%v, %v)", records, err)
+	}
+	if ok, err := repo.Release(context.Background(), records[0]); err != nil || !ok {
+		t.Fatalf("Release = (%v, %v)", ok, err)
+	}
+	if state, attempts := auditState(t, pool, eventID); state != "pending" || attempts != 0 {
+		t.Fatalf("after release = %s/%d; want pending/0", state, attempts)
+	}
+	if ok, err := repo.Release(context.Background(), records[0]); err != nil || ok {
+		t.Fatalf("second Release = (%v, %v); want no change", ok, err)
 	}
 }

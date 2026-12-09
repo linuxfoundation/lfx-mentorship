@@ -187,6 +187,9 @@ func (r *ProgramTermRepository) ListManagementByProgram(ctx context.Context, pro
 
 // Create inserts a new program term and returns the persisted record.
 func (r *ProgramTermRepository) Create(ctx context.Context, input models.ProgramTermCreateInput) (*models.ProgramTerm, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.Create")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -223,6 +226,9 @@ func (r *ProgramTermRepository) Create(ctx context.Context, input models.Program
 
 // Update patches program term fields and returns the updated record.
 func (r *ProgramTermRepository) Update(ctx context.Context, id string, input models.ProgramTermUpdateInput) (*models.ProgramTerm, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.Update")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.term_id", id))
@@ -363,6 +369,9 @@ func replaceOpenTerms(ctx context.Context, tx pgx.Tx, programID string, terms []
 
 // Delete removes the program term with the given ID.
 func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.Delete")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -403,6 +412,9 @@ func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
 // CloseWithBulkDecline declines pending applications, emits their FGA updates,
 // and closes the term in one transaction. It returns the declined applications.
 func (r *ProgramTermRepository) CloseWithBulkDecline(ctx context.Context, id string) (*models.ProgramTerm, []*models.Application, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.CloseWithBulkDecline")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.term_id", id))
@@ -500,6 +512,9 @@ func (r *ProgramTermRepository) ListEndedIDs(ctx context.Context, now time.Time)
 // CloseEnded closes the term if, once locked, it still matches endedTermSQL at now, returning
 // ErrInvalidStateTransition if it does not. It has no pending application to decline.
 func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now time.Time) (*models.ProgramTerm, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.CloseEnded")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.term_id", id))
