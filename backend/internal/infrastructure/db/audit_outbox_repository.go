@@ -242,7 +242,10 @@ const auditRequeueSet = `
 	SET state = 'pending', attempts = 0, next_attempt_at = NOW(), claimed_at = NULL,
 	    sent_on = NULL, last_error = NULL`
 
-// PruneSent deletes up to limit sent rows acknowledged before olderThan, in one batch.
+// PruneSent deletes up to limit sent rows acknowledged before olderThan, in one batch. Each
+// resource's newest backfill stays: audit-bootstrap skips a resource that has one, and --verify
+// checks it, so pruning it would make a rerun register the resource again and verify report it.
+// A refresh's newer backfill makes the older one prunable.
 func (r *AuditOutboxRepository) PruneSent(ctx context.Context, olderThan time.Time, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 1000
@@ -250,9 +253,13 @@ func (r *AuditOutboxRepository) PruneSent(ctx context.Context, olderThan time.Ti
 	command, err := r.pool.Exec(ctx, `
 		DELETE FROM audit_outbox
 		WHERE id IN (
-			SELECT id FROM audit_outbox
-			WHERE state = 'sent' AND sent_on < $1
-			ORDER BY id
+			SELECT o.id FROM audit_outbox o
+			WHERE o.state = 'sent' AND o.sent_on < $1
+			  AND (o.origin <> 'backfill' OR EXISTS (
+			    SELECT 1 FROM audit_outbox newer
+			    WHERE newer.origin = 'backfill' AND newer.object_type = o.object_type
+			      AND newer.object_uid = o.object_uid AND newer.id > o.id))
+			ORDER BY o.id
 			FOR UPDATE SKIP LOCKED
 			LIMIT $2
 		)`, olderThan, limit)

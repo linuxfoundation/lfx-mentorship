@@ -17,7 +17,7 @@ required combination gets a guard in `charts/lfx-mentorship-backend/templates/va
 | `AUDIT_SERVICE_ACTOR` | `audit.serviceActor` | unset | Client name for background actors (`service:<value>`). It must equal the token's principal without `@clients` |
 | `AUDIT_RELAY_MAX_ATTEMPTS` | `audit.relayMaxAttempts` | `10` | Attempts before `dead_letter` |
 | `AUDIT_RELAY_INTERVAL` | `audit.relayInterval` | `1s` | Relay poll interval |
-| `AUDIT_OUTBOX_RETENTION` | `audit.outboxRetention` | `720h` | How long `sent` rows are kept before pruning |
+| `AUDIT_OUTBOX_RETENTION` | `audit.outboxRetention` | `720h` | How long `sent` rows are kept before pruning. Each resource's newest `backfill` is always kept |
 
 ## Render-time guards (`validate.yaml`)
 

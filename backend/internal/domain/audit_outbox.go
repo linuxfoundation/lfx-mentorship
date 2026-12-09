@@ -108,7 +108,8 @@ type AuditOutboxRepository interface {
 	Requeue(ctx context.Context, eventID string) (bool, error)
 	// RequeueProgramSince returns every retained event for a program captured at or after since.
 	RequeueProgramSince(ctx context.Context, programUID string, since time.Time) (int64, error)
-	// PruneSent deletes up to limit sent rows whose PubAck is older than olderThan.
+	// PruneSent deletes up to limit sent rows whose PubAck is older than olderThan. It keeps each
+	// resource's newest backfill, the bootstrap's durable record of that resource's registration.
 	PruneSent(ctx context.Context, olderThan time.Time, limit int) (int64, error)
 	// Stats counts rows per state.
 	Stats(ctx context.Context) ([]AuditOutboxStats, error)

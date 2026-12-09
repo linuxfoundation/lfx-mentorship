@@ -13,10 +13,12 @@
 # the API's relay.
 {{- if .Values.auditBootstrapJob.enabled }}
 {{- $mode := .Values.auditBootstrapJob.mode }}
+{{- /* Only the prefix is truncated, so the mode and revision always stay in the name. */}}
+{{- $suffix := printf "-audit-bootstrap-%s-%v" $mode .Release.Revision }}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ printf "%s-audit-bootstrap-%s-%v" (include "lfx-v2-mentorship-service.fullname" .) $mode .Release.Revision | trunc 63 | trimSuffix "-" }}
+  name: {{ printf "%s%s" (include "lfx-v2-mentorship-service.fullname" . | trunc (int (sub 63 (len $suffix))) | trimSuffix "-") $suffix }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "lfx-v2-mentorship-service.labels" . | nindent 4 }}

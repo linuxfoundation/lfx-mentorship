@@ -9,6 +9,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -236,6 +237,22 @@ func TestAuditBootstrapIntegration_VerifyAndRefresh(t *testing.T) {
 	markAllSent(t, pool)
 	if report := verifyBootstrap(t, b); report.HasGaps() {
 		t.Fatalf("verify after the refresh was delivered = %+v; want no gaps", report.Gaps)
+	}
+
+	// Past the retention window, pruning drops the superseded backfills only, so verify still
+	// passes and a rerun registers nothing again.
+	if _, err := pool.Exec(context.Background(), `UPDATE audit_outbox SET sent_on = NOW() - interval '40 days'`); err != nil {
+		t.Fatal(err)
+	}
+	pruned, err := NewAuditOutboxRepository(pool).PruneSent(context.Background(), time.Now().Add(-30*24*time.Hour), 1000)
+	if err != nil || pruned != 3 {
+		t.Fatalf("PruneSent = (%d, %v); want the 3 superseded backfills", pruned, err)
+	}
+	if report := verifyBootstrap(t, b); report.HasGaps() {
+		t.Fatalf("verify after pruning = %+v; want no gaps", report.Gaps)
+	}
+	if rerun := runBootstrap(t, b, BootstrapOptions{}); len(rerun.Registered) != 0 {
+		t.Fatalf("rerun after pruning = %+v; want nothing registered", rerun)
 	}
 }
 

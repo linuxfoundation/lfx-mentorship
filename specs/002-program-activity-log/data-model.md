@@ -16,7 +16,8 @@ Both tables are created in the `mentorship` schema by one new migration pair,
 ### `audit_outbox`
 
 One row per audit event. Rows are never updated except for delivery state, and never deleted
-except by retention pruning of `sent` rows.
+except by retention pruning of `sent` rows. Pruning keeps each resource's newest `backfill` row,
+the bootstrap's durable record that the resource is registered (PR #514 review).
 
 | Column | Type | Rules |
 |---|---|---|

@@ -8,11 +8,13 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
@@ -204,6 +206,31 @@ func TestAuditOutboxIntegration_PruneKeepsUnsentRows(t *testing.T) {
 	stats, err := repo.Stats(ctx)
 	if err != nil || len(stats) != 3 {
 		t.Fatalf("Stats = (%v, %v); want three states", stats, err)
+	}
+}
+
+func TestAuditOutboxIntegration_PruneKeepsTheNewestBackfill(t *testing.T) {
+	pool := integrationPool(t)
+	repo := NewAuditOutboxRepository(pool)
+	backfills := appendTestAuditEvents(t, pool, "b", domain.AuditOriginBackfill, 2)
+	mutation := appendTestAuditEvents(t, pool, "m", domain.AuditOriginMutation, 1)[0]
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE audit_outbox SET state = 'sent', sent_on = NOW() - interval '40 days'`); err != nil {
+		t.Fatal(err)
+	}
+	pruned, err := repo.PruneSent(ctx, time.Now().Add(-30*24*time.Hour), 1000)
+	if err != nil || pruned != 2 {
+		t.Fatalf("PruneSent = (%d, %v); want the older backfill and the mutation", pruned, err)
+	}
+	for id, want := range map[string]string{backfills[0]: "", backfills[1]: "sent", mutation: ""} {
+		var state string
+		err := pool.QueryRow(ctx, `SELECT state FROM audit_outbox WHERE event_id = $1`, id).Scan(&state)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+		if err != nil || state != want {
+			t.Fatalf("%s state = %q (%v); want %q", id, state, err, want)
+		}
 	}
 }
 
