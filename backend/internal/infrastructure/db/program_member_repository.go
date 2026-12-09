@@ -21,7 +21,13 @@ var programMemberTracer = otel.Tracer("program-members-db")
 
 // ProgramMemberRepository implements domain.ProgramMemberRepository against PostgreSQL.
 type ProgramMemberRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *ProgramMemberRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewProgramMemberRepository creates a new ProgramMemberRepository.
@@ -321,7 +327,7 @@ func (r *ProgramMemberRepository) Create(ctx context.Context, programID string, 
 			return nil, err
 		}
 		if m.MemberType == models.MemberTypeMentor {
-			if err := enqueueProgramIndexByID(ctx, tx, m.ProgramID); err != nil {
+			if err := enqueueProgramIndexByID(ctx, tx, r.audit, m.ProgramID); err != nil {
 				return nil, err
 			}
 		}
@@ -445,7 +451,7 @@ func (r *ProgramMemberRepository) ClaimEmailInvite(ctx context.Context, id, user
 	if err := enqueueMemberMarker(ctx, tx, m, "put"); err != nil {
 		return nil, err
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, m.ProgramID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, m.ProgramID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -523,7 +529,7 @@ func (r *ProgramMemberRepository) update(ctx context.Context, id string, input m
 			return nil, err
 		}
 		if current.MemberType == models.MemberTypeMentor || m.MemberType == models.MemberTypeMentor {
-			if err := enqueueProgramIndexByID(ctx, tx, m.ProgramID); err != nil {
+			if err := enqueueProgramIndexByID(ctx, tx, r.audit, m.ProgramID); err != nil {
 				return nil, err
 			}
 		}
@@ -565,7 +571,7 @@ func (r *ProgramMemberRepository) Delete(ctx context.Context, id string) error {
 			return err
 		}
 		if current.MemberType == models.MemberTypeMentor {
-			if err := enqueueProgramIndexByID(ctx, tx, current.ProgramID); err != nil {
+			if err := enqueueProgramIndexByID(ctx, tx, r.audit, current.ProgramID); err != nil {
 				return err
 			}
 		}

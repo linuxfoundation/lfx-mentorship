@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/auth"
 )
 
@@ -32,6 +33,7 @@ type Config struct {
 	JWT          JWTConfig
 	FGA          FGAConfig
 	Indexer      IndexerConfig
+	Audit        audit.Settings
 	Email        EmailConfig
 	Crowdfunding CrowdfundingConfig
 	Storage      StorageConfig
@@ -240,6 +242,13 @@ func loadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	auditCfg, err := audit.SettingsFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	if auditCfg.DispatchEnabled() && os.Getenv("FGA_NATS_URL") == "" {
+		return nil, fmt.Errorf("audit dispatch requires FGA_NATS_URL")
+	}
 
 	return &Config{
 		Server: ServerConfig{
@@ -273,6 +282,7 @@ func loadConfig() (*Config, error) {
 			RetryDelay:   indexRetryDelay,
 			MaxAttempts:  indexMaxAttempts,
 		},
+		Audit: auditCfg,
 		Email: emailCfg,
 		Crowdfunding: CrowdfundingConfig{
 			BaseURL: strings.TrimRight(os.Getenv("CROWDFUNDING_BASE_URL"), "/"),

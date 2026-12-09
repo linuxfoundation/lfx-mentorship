@@ -44,9 +44,9 @@ there and are not repeated here.
 
 **Purpose**: Dependencies and the feature flag that every later task builds on
 
-- [ ] T001 Confirm the design doc from PR #504 is merged to `main` at `docs/activity-log.md`, then
+- [X] T001 Confirm the design doc from PR #504 is merged to `main` at `docs/activity-log.md`, then
   create the implementation branch from `main`. The plan, contracts and tasks refer to that file
-- [ ] T002 Add the indexer SDK `github.com/linuxfoundation/lfx-v2-indexer-service/pkg/types`,
+- [X] T002 Add the indexer SDK `github.com/linuxfoundation/lfx-v2-indexer-service/pkg/types`,
   pinned to the reviewed commit (research R3), in `backend/go.mod` and `backend/go.sum`. Check the
   module path and commit with Jordan Evans, and run `make build`
 - [ ] T003 [P] Add the `MENTORSHIP_ACTIVITY_LOG` flag (`mentorship-activity-log`, default off, UI
@@ -64,7 +64,7 @@ empty Activity tab. Every story depends on these.
 
 ### Mentorship backend: storage and domain
 
-- [ ] T004 Write `backend/db/migrations/009_audit_outbox.up.sql`. It creates the `audit_outbox`
+- [X] T004 Write `backend/db/migrations/009_audit_outbox.up.sql`. It creates the `audit_outbox`
   table with every column, CHECK, default and index defined in `data-model.md`:
   - `audit_outbox.id`, `audit_outbox.event_id`, `audit_outbox.object_type`,
     `audit_outbox.object_uid`, `audit_outbox.program_uid`, `audit_outbox.origin`;
@@ -77,31 +77,31 @@ empty Activity tab. Every story depends on these.
 
   Use the `BEGIN; SET LOCAL search_path TO mentorship, public; … COMMIT;` form, and an SPDX
   header. The header comment must state the rollback plan from research R16 (Principle III)
-- [ ] T005 Write `backend/db/migrations/009_audit_outbox.down.sql`, which drops both tables. Its
+- [X] T005 Write `backend/db/migrations/009_audit_outbox.down.sql`, which drops both tables. Its
   header comment must say it is safe only before go-live and must never be run once events have
   been delivered (research R16)
-- [ ] T006 [P] Create `backend/internal/domain/audit_actor.go`:
+- [X] T006 [P] Create `backend/internal/domain/audit_actor.go`:
   - the `AuditActor` ref type;
   - `UserActor(principal)` and `ServiceActor(client)` constructors that validate the ref grammar
     in contracts/audit-events.md;
   - `ContextWithAuditActor` and `AuditActorFromContext`.
-- [ ] T007 [P] Create `backend/internal/domain/audit_outbox.go`:
+- [X] T007 [P] Create `backend/internal/domain/audit_outbox.go`:
   - named string types `AuditOrigin` (values of `data-model.md` `audit_outbox.origin`) and
     `AuditObjectType` (values of `data-model.md` `audit_outbox.object_type` and
     `audit_resource_revisions.resource_type`), each with `IsValid()`;
   - `AuditOutboxRecord`;
   - the `AuditOutboxRepository` interface (`Append`, `Claim`, `MarkSent`, `MarkRetry`,
     `Requeue`, `PruneSent`, `Stats`), mirroring `backend/internal/domain/index_outbox.go`.
-- [ ] T008 [P] Add `ErrWritesPaused` to `backend/internal/domain/errors.go`. Map it to 503 with
+- [X] T008 [P] Add `ErrWritesPaused` to `backend/internal/domain/errors.go`. Map it to 503 with
   `Retry-After: 300` in `backend/internal/handler/respond.go`, with a case in
   `backend/internal/handler/respond_test.go`
-- [ ] T009 [P] Unit tests in `backend/internal/domain/audit_actor_test.go` and
+- [X] T009 [P] Unit tests in `backend/internal/domain/audit_actor_test.go` and
   `backend/internal/domain/audit_outbox_test.go`:
   - user refs;
   - service refs from an `@clients` principal, with the suffix stripped;
   - grammar rejection;
   - `IsValid()` accepting exactly the CHECK values.
-- [ ] T010 Implement `backend/internal/infrastructure/db/audit_outbox_repository.go`:
+- [X] T010 Implement `backend/internal/infrastructure/db/audit_outbox_repository.go`:
   - `Append`: one row per event; `data-model.md` `audit_outbox.event_id` is unique;
   - `Claim`: `FOR UPDATE SKIP LOCKED` in `audit_outbox.id` order; an optional backfill-only
     filter on `audit_outbox.origin`; stale `audit_outbox.claimed_at` reclaimed;
@@ -115,7 +115,7 @@ empty Activity tab. Every story depends on these.
   - `Stats`: counts and age per state.
 
   The state changes follow data-model.md "Outbox row"
-- [ ] T011 Integration test in
+- [X] T011 Integration test in
   `backend/internal/infrastructure/db/audit_outbox_repository_integration_test.go` (build tag
   `integration`):
   - two concurrent claims never overlap;
@@ -123,20 +123,20 @@ empty Activity tab. Every story depends on these.
   - retry, then dead letter at max attempts;
   - prune keeps pending, in-flight and dead-letter rows;
   - requeue preserves the stored message.
-- [ ] T012 Create `backend/internal/infrastructure/audit/builder.go`. It wraps `types.NewMessageV2`,
+- [X] T012 Create `backend/internal/infrastructure/audit/builder.go`. It wraps `types.NewMessageV2`,
   `NewAuditSnapshots` and `NewAuditAttribution`, and returns the frozen `MessageV2` JSON with
   `headers: null`, following contracts/audit-events.md "Envelope". It also provides:
   - a schema registry that per-type validators register into (filled by US1 and US2);
   - `SnapshotsEqual`, a canonical-JSON comparison for the no-op rule (research R6);
   - publisher `mentorship-service`.
-- [ ] T013 [P] Unit test in `backend/internal/infrastructure/audit/builder_test.go`:
+- [X] T013 [P] Unit test in `backend/internal/infrastructure/audit/builder_test.go`:
   - action and side rules: created has `after` only, deleted has `before` only, updated has both;
   - `reindex` and `backfill` carry no content;
   - stored headers are null;
   - an oversized envelope is rejected;
   - an unregistered schema is rejected;
   - equal actor refs.
-- [ ] T014 Create `backend/internal/infrastructure/db/audit_capture.go`. Its `AuditCapture`
+- [X] T014 Create `backend/internal/infrastructure/db/audit_capture.go`. Its `AuditCapture`
   struct holds the switches and is injected into repositories. It provides:
   - `Gate(ctx)`: returns `domain.ErrWritesPaused` while paused;
   - `Record(ctx, tx, change)`:
@@ -151,7 +151,7 @@ empty Activity tab. Every story depends on these.
     - builds the envelope with T012 and appends it with T010;
   - the legacy fence: while capture is on, `enqueueProgramIndex` and `enqueueProgramIndexDelete`
     in `backend/internal/infrastructure/db/program_repository.go` write no `index_outbox` row.
-- [ ] T015 Integration test in
+- [X] T015 Integration test in
   `backend/internal/infrastructure/db/audit_capture_integration_test.go`:
   - the revision increments, and survives deletion of the source row;
   - a no-op produces a reindex only when the projection changed;
@@ -162,18 +162,18 @@ empty Activity tab. Every story depends on these.
   - with capture off, nothing is written and `index_outbox` behaves as today;
   - a transaction rolled back after `Record` leaves no row;
   - `Gate` returns `ErrWritesPaused`.
-- [ ] T016 [P] Create the middleware `backend/internal/handler/audit_actor.go`, with tests in
+- [X] T016 [P] Create the middleware `backend/internal/handler/audit_actor.go`, with tests in
   `backend/internal/handler/audit_actor_test.go`. It maps `auth.PrincipalFromContext` to
   `UserActor` or `ServiceActor` (`Principal.IsM2M()`), and sets no actor for an anonymous caller.
   Register it next to the index-metadata middleware in `backend/cmd/mentorship-api/server.go`
-- [ ] T017 Parse and validate the `AUDIT_*` settings from contracts/configuration.md in a shared
+- [X] T017 Parse and validate the `AUDIT_*` settings from contracts/configuration.md in a shared
   loader, `backend/internal/infrastructure/audit/config.go`, with cases in `config_test.go`. The
   API (`backend/cmd/mentorship-api/config.go`), `term-status`, `program-project-sync` and
   `audit-bootstrap` all use it, so every entrypoint reads the same switches:
   - dispatch requires capture and a token file;
   - capture requires `AUDIT_SERVICE_ACTOR`;
   - retention is at least `48h`.
-- [ ] T018 Implement `backend/internal/infrastructure/indexer/audit_relay.go`, with unit tests in
+- [X] T018 Implement `backend/internal/infrastructure/indexer/audit_relay.go`, with unit tests in
   `backend/internal/infrastructure/indexer/audit_relay_test.go` using a fake publisher:
   - reads `AUDIT_TOKEN_FILE` at each delivery; a missing or empty file pauses dispatch, logs a
     warning and keeps rows;
@@ -184,7 +184,7 @@ empty Activity tab. Every story depends on these.
     payload (spec FR-008a);
   - `expvar` counters matching `relay.go`;
   - a prune loop using `AUDIT_OUTBOX_RETENTION`.
-- [ ] T019 Wire `AuditCapture` into the program, term, member and file repositories, and start
+- [X] T019 Wire `AuditCapture` into the program, term, member and file repositories, and start
   the audit relay when either dispatch switch is on, in `backend/cmd/mentorship-api/server.go`.
   The jobs build their repositories themselves, so wire the same `AuditCapture` (from T017's
   shared loader) into:
@@ -196,7 +196,7 @@ empty Activity tab. Every story depends on these.
   neither a snapshot nor the program search document, so it needs no capture. With capture
   off, the existing job tests must still pass unchanged. The capture-on assertions for these
   jobs need US1's capture paths, so they are in T029 (project sync) and T039 (term status)
-- [ ] T020 Add the `audit.*` values and wiring to the chart, following contracts/configuration.md:
+- [X] T020 Add the `audit.*` values and wiring to the chart, following contracts/configuration.md:
   - `backend/charts/lfx-mentorship-backend/values.yaml`;
   - `templates/configmap.yaml`;
   - `templates/deployment.yaml`: the token Secret mounted read-only at the `AUDIT_TOKEN_FILE`

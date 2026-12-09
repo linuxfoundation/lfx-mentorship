@@ -62,3 +62,34 @@ ServiceAccount name.
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Audit env for the program activity log (specs/002-program-activity-log/contracts/configuration.md).
+Call with (dict "root" $ "dispatch" true) on the API, which runs the relay, and with
+"dispatch" false on the jobs, which only capture.
+*/}}
+{{- define "lfx-v2-mentorship-service.auditEnv" -}}
+{{- $audit := .root.Values.audit -}}
+- name: AUDIT_CAPTURE_ENABLED
+  value: {{ $audit.captureEnabled | quote }}
+- name: AUDIT_WRITES_PAUSED
+  value: {{ $audit.writesPaused | quote }}
+- name: AUDIT_SERVICE_ACTOR
+  value: {{ $audit.serviceActor | quote }}
+- name: AUDIT_OUTBOX_RETENTION
+  value: {{ $audit.outboxRetention | quote }}
+{{- if .dispatch }}
+- name: AUDIT_BACKFILL_DISPATCH_ENABLED
+  value: {{ $audit.backfillDispatchEnabled | quote }}
+- name: AUDIT_MUTATION_DISPATCH_ENABLED
+  value: {{ $audit.mutationDispatchEnabled | quote }}
+- name: AUDIT_RELAY_MAX_ATTEMPTS
+  value: {{ $audit.relayMaxAttempts | quote }}
+- name: AUDIT_RELAY_INTERVAL
+  value: {{ $audit.relayInterval | quote }}
+{{- if $audit.tokenSecretName }}
+- name: AUDIT_TOKEN_FILE
+  value: "/var/run/audit/authorization"
+{{- end }}
+{{- end }}
+{{- end }}

@@ -22,7 +22,13 @@ var applicationTracer = otel.Tracer("applications-db")
 
 // ApplicationRepository implements domain.ApplicationRepository against PostgreSQL.
 type ApplicationRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *ApplicationRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewApplicationRepository creates a new ApplicationRepository.
@@ -328,7 +334,7 @@ func (r *ApplicationRepository) CreateWithTasks(ctx context.Context, programTerm
 		return nil, err
 	}
 
-	a, err := insertApplicationWithTasks(ctx, tx, term, input, tasks)
+	a, err := insertApplicationWithTasks(ctx, tx, r.audit, term, input, tasks)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
@@ -400,7 +406,7 @@ func (r *ApplicationRepository) ReapplyWithTasks(ctx context.Context, oldID, pro
 	}
 	// A concurrent reapply that already created the active application fails this insert on
 	// uq_applications_active, which the handler maps to 409.
-	a, err := insertApplicationWithTasks(ctx, tx, term, input, tasks)
+	a, err := insertApplicationWithTasks(ctx, tx, r.audit, term, input, tasks)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
@@ -545,7 +551,7 @@ func checkApplicationProgramNotHidden(ctx context.Context, tx pgx.Tx, applicatio
 
 // insertApplicationWithTasks inserts a pending application with its prerequisite tasks and queues
 // its access, search, and parent program refreshes, all inside the caller's transaction.
-func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, term *models.ProgramTerm, input models.ApplicationCreateInput, tasks []models.TaskCreateInput) (*models.Application, error) {
+func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, capture *AuditCapture, term *models.ProgramTerm, input models.ApplicationCreateInput, tasks []models.TaskCreateInput) (*models.Application, error) {
 	const q = `
 		INSERT INTO applications (id, program_term_id, user_id, role, status, attendance_type)
 		VALUES ($1, $2, $3, $4, $5, $6)
@@ -563,7 +569,7 @@ func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, term *models.Pro
 	if err := enqueueApplicationIndex(ctx, tx, a, "created"); err != nil {
 		return nil, err
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, term.ProgramID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, capture, term.ProgramID); err != nil {
 		return nil, err
 	}
 	if err := insertApplicationTasks(ctx, tx, a, tasks); err != nil {
@@ -756,7 +762,7 @@ func (r *ApplicationRepository) Update(ctx context.Context, id string, input mod
 	if err := tx.QueryRow(ctx, `SELECT program_id FROM program_terms WHERE id = $1`, a.ProgramTermID).Scan(&programID); err != nil {
 		return nil, fmt.Errorf("resolve application program for index refresh: %w", err)
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -789,7 +795,7 @@ func (r *ApplicationRepository) MarkTasksSubmitted(ctx context.Context, id strin
 			WHERE a.id = $1`, id).Scan(&programID); err != nil {
 			return false, fmt.Errorf("resolve application program for index refresh: %w", err)
 		}
-		if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+		if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 			return false, err
 		}
 	}
@@ -891,7 +897,7 @@ func (r *ApplicationRepository) Delete(ctx context.Context, id string) error {
 	if err := tx.QueryRow(ctx, `SELECT program_id FROM program_terms WHERE id = $1`, current.ProgramTermID).Scan(&programID); err != nil {
 		return fmt.Errorf("resolve deleted application program for index refresh: %w", err)
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 		return err
 	}
 	for _, taskID := range taskIDs {
@@ -1090,7 +1096,7 @@ func (r *ApplicationRepository) BulkDeclineByTerm(ctx context.Context, termID st
 	if err := tx.QueryRow(ctx, `SELECT program_id FROM program_terms WHERE id = $1`, termID).Scan(&programID); err != nil {
 		return nil, fmt.Errorf("resolve bulk-declined program for index refresh: %w", err)
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

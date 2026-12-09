@@ -95,6 +95,9 @@ func mapError(err error) (int, string) {
 	if errors.Is(err, domain.ErrUpstreamUnavailable) {
 		return http.StatusServiceUnavailable, "upstream unavailable"
 	}
+	if errors.Is(err, domain.ErrWritesPaused) {
+		return http.StatusServiceUnavailable, domain.ErrWritesPaused.Error()
+	}
 	return http.StatusInternalServerError, "internal server error"
 }
 
@@ -112,9 +115,18 @@ var rejections = []struct {
 	{domain.ErrIneligible, http.StatusUnprocessableEntity, ""},
 }
 
+// writesPausedRetryAfter is the Retry-After, in seconds, sent while writes are paused.
+const writesPausedRetryAfter = "300"
+
 // Error writes a JSON error response derived from a domain error.
 func Error(w http.ResponseWriter, err error) {
 	status, msg := mapError(err)
+	if errors.Is(err, domain.ErrWritesPaused) {
+		// A planned pause, not an outage: tell the client when to retry, and log nothing.
+		w.Header().Set("Retry-After", writesPausedRetryAfter)
+		JSON(w, status, errorBody{Error: msg})
+		return
+	}
 	switch status {
 	case http.StatusInternalServerError:
 		slog.Error("internal error", "error", err)

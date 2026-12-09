@@ -23,7 +23,13 @@ var programTracer = otel.Tracer("programs-db")
 
 // ProgramRepository implements domain.ProgramRepository against PostgreSQL.
 type ProgramRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *ProgramRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewProgramRepository creates a new ProgramRepository.
@@ -66,7 +72,12 @@ func scanProgram(row pgx.Row) (*models.Program, error) {
 	return &p, nil
 }
 
-func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, program *models.Program, action string) error {
+func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, capture *AuditCapture, program *models.Program, action string) error {
+	// While capture is on, mentorship_program is an audited type: the indexer refuses its legacy
+	// messages, so nothing goes to index_outbox for it.
+	if capture.Enabled() {
+		return nil
+	}
 	headers := domain.SanitizedIndexHeaders(domain.IndexHeadersFromContext(ctx))
 	headerData, err := json.Marshal(headers)
 	if err != nil {
@@ -115,15 +126,18 @@ func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, program *models.Program
 	return err
 }
 
-func enqueueProgramIndexByID(ctx context.Context, tx pgx.Tx, programID string) error {
+func enqueueProgramIndexByID(ctx context.Context, tx pgx.Tx, capture *AuditCapture, programID string) error {
 	program, err := scanProgram(tx.QueryRow(ctx, `SELECT`+programSelectCols+programsWithFundingFrom+` WHERE programs.id = $1`, programID))
 	if err != nil {
 		return fmt.Errorf("load program for index refresh: %w", err)
 	}
-	return enqueueProgramIndex(ctx, tx, program, "updated")
+	return enqueueProgramIndex(ctx, tx, capture, program, "updated")
 }
 
-func enqueueProgramIndexDelete(ctx context.Context, tx pgx.Tx, id string) error {
+func enqueueProgramIndexDelete(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id string) error {
+	if capture.Enabled() {
+		return nil
+	}
 	headers := domain.SanitizedIndexHeaders(domain.IndexHeadersFromContext(ctx))
 	headerData, err := json.Marshal(headers)
 	if err != nil {
@@ -948,7 +962,7 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 	if err := enqueueObjectMarker(ctx, tx, "mentorship_program", p.ID, updateAccessOperation); err != nil {
 		return nil, err
 	}
-	if err := enqueueProgramIndex(ctx, tx, p, "created"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, p, "created"); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -988,7 +1002,7 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 		}
 	}
 	// createInTx indexed the program before its skills existed; refresh the snapshot.
-	if err := enqueueProgramIndex(ctx, tx, program, "created"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "created"); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1132,7 +1146,7 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 	if err := enqueueObjectMarker(ctx, tx, "mentorship_program", updatedID, updateAccessOperation); err != nil {
 		return nil, nil, err
 	}
-	if err := enqueueProgramIndex(ctx, tx, p, "updated"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, p, "updated"); err != nil {
 		return nil, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1197,7 +1211,7 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 	if err := enqueueObjectMarker(ctx, tx, "mentorship_program", id, deleteAccessOperation); err != nil {
 		return err
 	}
-	if err := enqueueProgramIndexDelete(ctx, tx, id); err != nil {
+	if err := enqueueProgramIndexDelete(ctx, tx, r.audit, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1373,7 +1387,7 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 	if err != nil {
 		return nil, fmt.Errorf("reload program for index update: %w", err)
 	}
-	if err := enqueueProgramIndex(ctx, tx, program, "updated"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "updated"); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1408,7 +1422,7 @@ func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID 
 	if err != nil {
 		return fmt.Errorf("reload program for index update: %w", err)
 	}
-	if err := enqueueProgramIndex(ctx, tx, program, "updated"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "updated"); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1607,7 +1621,7 @@ func (r *ProgramRepository) SyncProjectMetadata(ctx context.Context, projectUID 
 		return nil, fmt.Errorf("update program project metadata: %w", err)
 	}
 	for _, id := range ids {
-		if err := enqueueProgramIndexByID(ctx, tx, id); err != nil {
+		if err := enqueueProgramIndexByID(ctx, tx, r.audit, id); err != nil {
 			span.RecordError(err)
 			return nil, err
 		}
