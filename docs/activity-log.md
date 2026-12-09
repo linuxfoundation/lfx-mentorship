@@ -122,20 +122,110 @@ Serve, newest first. It shows admin actions only:
 
 ## Rollout
 
+Everything is off by default: with every switch at its default, the backend
+behaves as before.
+
+### Switches
+
+Set them in the backend's Helm values, under `audit`, in
+[lfx-v2-argocd](https://github.com/linuxfoundation/lfx-v2-argocd). The chart
+passes each one to the API pods and to the `term-status` and
+`program-project-sync` jobs as the `AUDIT_*` variable shown.
+
+| Value | Variable | Effect |
+|---|---|---|
+| `captureEnabled` | `AUDIT_CAPTURE_ENABLED` | Record an audit event with every change, and stop sending programs through the old index path. Needs `serviceActor` |
+| `writesPaused` | `AUDIT_WRITES_PAUSED` | Refuse changes to programs, terms and members with 503 and `Retry-After` |
+| `backfillDispatchEnabled` | `AUDIT_BACKFILL_DISPATCH_ENABLED` | Deliver the bootstrap's `backfill` events only |
+| `mutationDispatchEnabled` | `AUDIT_MUTATION_DISPATCH_ENABLED` | Deliver every event, backfill first |
+| `serviceActor` | `AUDIT_SERVICE_ACTOR` | Client name of Mentorship's machine identity. Background changes are recorded as `service:<serviceActor>` |
+| `tokenSecretName` | `AUDIT_TOKEN_FILE` | Secret with the relay's Heimdall service token ([#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506)). Needed by either dispatch switch |
+| `outboxRetention` | `AUDIT_OUTBOX_RETENTION` | How long delivered events stay as the repair source, in whole hours, at least `48h` (default `720h`). Each row's newest `backfill` is always kept |
+
+The chart refuses to render if a dispatch switch is on without capture or the
+token Secret, or if capture is on without `serviceActor`.
+
+### Steps
+
 The publisher policy lives in
 [AuditPolicyConfigMap.yaml](https://github.com/linuxfoundation/lfx-v2-argocd/blob/main/custom-resources/lfx-v2-indexer-service/AuditPolicyConfigMap.yaml),
 one file for dev and prod. Per environment, dev first, following steps 4 to 6
-of audit-rollout.md:
+of audit-rollout.md. Each step must hold before the next one starts.
 
-1. Pause changes to programs, terms and members. Stop the old-style index
-   messages for programs and let the queued ones drain.
-2. Turn capture on. Add the three types to the indexer's `audit.requiredTypes`
-   and wait until every indexer replica has the setting.
-3. Run the bootstrap and deliver only its `backfill` events. Check that every
-   existing row was registered.
-4. Turn mutation dispatch on and allow changes again.
+1. **Pause writes and turn capture on.** Set `writesPaused` and
+   `captureEnabled`. Then check that:
+   - every API pod and both CronJobs run with the new settings;
+   - a program edit returns 503;
+   - `index_outbox` has no `pending` or `in_flight` `mentorship_program` rows;
+   - the indexer's consumer has nothing left undelivered or unacknowledged on
+     `lfx.index.mentorship_program`. Check with the platform team: once the
+     type is required, the indexer rejects a legacy message still in the
+     queue, and a rejected delete can't be repaired.
+2. **Mark the types required.** In one change for this environment only, add
+   the three types to the indexer's `audit.requiredTypes` and add Mentorship's
+   grants to this environment's audit policy. The indexer refuses to start with
+   grants for types that are not required. Wait until every replica is ready.
+3. **Bootstrap.** Run the `audit-bootstrap` Job, one mode per sync, by setting
+   `auditBootstrapJob.enabled=true` and `auditBootstrapJob.mode`. Turn the Job
+   off again afterwards.
+   1. `dry-run`: the counts match the database, and no row is reported as
+      unregistrable (too large, or a program with no LF project).
+   2. `run`: one `backfill` per existing program, term and member.
+   3. Set `backfillDispatchEnabled`.
+   4. `verify`: no gaps. This proves delivery to the broker, not that the
+      indexer applied the events.
+4. **Reconcile with the indexer.** Writes stay paused until the indexer has
+   logged no handler or exhausted-delivery errors for
+   `lfx.index.mentorship_program*` since step 3, and the platform team confirms
+   the applied revisions for the three types.
+5. **Deliver changes and unpause, with a canary.** At a quiet time, set
+   `mutationDispatchEnabled` and clear `writesPaused`. Make one change per type
+   straight away. Each must appear in the history with the expected revision.
+   If one doesn't, pause writes again and reconcile before retrying.
 
-The rollout waits for the relay credential, described below.
+Record the coverage start time in this file. The rollout waits for the relay
+credential, described below.
+
+### Repair
+
+`outbox-repair --outbox audit` requeues retained events with their original
+event ID and content. The relay adds fresh authentication when it sends them.
+
+- `--event-id <id>` requeues one event that is `dead_letter`, or `sent` but
+  later rejected by the indexer after its retries ran out.
+- `--program <uid> --since <RFC 3339 time>` requeues every retained event of a
+  program from that time, to reconcile after an exhausted-delivery alert from
+  the indexer.
+
+### Rollback
+
+The down migrations are safe only before go-live. After go-live, never run
+them: they would delete the repair source and the revision history, and the
+contract forbids resetting revisions. Roll back the application instead, in
+this order:
+
+1. Set `writesPaused`.
+2. Turn both dispatch switches off. Undelivered events stay in the outbox.
+3. In one change, remove the three types from the indexer's
+   `audit.requiredTypes` **and** remove Mentorship's grants for them from that
+   environment's audit policy.
+4. Turn `captureEnabled` off. Program search updates go through the old path
+   again.
+5. Clear `writesPaused`.
+
+The time between rollback and re-adoption is a gap in the history: record it
+in this file. To re-adopt, repeat the steps above with the `refresh` bootstrap
+mode in place of `run`. A refresh advances every row's revision and registers
+its current state again.
+
+### No raw SQL changes while capture is on
+
+While capture is on, change programs, terms and members only through the
+backend's own write paths, which record each change. Don't run one-off SQL
+scripts against these tables, like those in `backend/db/scripts/`: a change
+made in SQL records no event, so the history and search silently miss it, and
+the next recorded change shows the wrong old value. If a data fix is
+unavoidable, add a backend command that goes through the audited write paths.
 
 ## Answers from the platform team
 

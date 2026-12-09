@@ -263,6 +263,14 @@ func TestAuditOutboxIntegration_RequeueKeepsTheOriginalEvent(t *testing.T) {
 	if ok, err := repo.Requeue(ctx, ids[2]); err != nil || ok {
 		t.Fatalf("Requeue of a pending event = (%v, %v); want no change", ok, err)
 	}
+	// The relay claims the requeued sent event again, unchanged: same event ID, same message.
+	claimed, err := repo.Claim(ctx, 10, false)
+	if err != nil || len(claimed) != 3 || claimed[0].EventID != ids[0] {
+		t.Fatalf("Claim after requeue = %+v, %v; want the requeued sent event first", claimed, err)
+	}
+	if got, want := string(claimed[0].Message), fmt.Sprintf(`{"event": %q}`, ids[0]); got != want {
+		t.Fatalf("claimed message = %s; want the original %s", got, want)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE audit_outbox SET state = 'sent', sent_on = NOW()`); err != nil {
 		t.Fatal(err)
 	}
