@@ -440,6 +440,17 @@ func (r *ProgramMemberRepository) ClaimEmailInvite(ctx context.Context, id, user
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Lock the invitation and the caller's own mentor row together, in ID order, as a program
+	// deletion locks its members: locking them one after the other could deadlock with it.
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM program_members
+		WHERE id = $1
+		   OR (program_id = (SELECT program_id FROM program_members WHERE id = $1) AND user_id = $2 AND member_type = 'mentor')
+		ORDER BY id
+		FOR UPDATE`, id, userID); err != nil {
+		return nil, fmt.Errorf("lock email invitation and caller mentor row: %w", err)
+	}
+
 	invite, err := scanProgramMember(tx.QueryRow(ctx, `SELECT `+programMemberCols+` FROM program_members WHERE id = $1 FOR UPDATE`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: email invitation no longer exists", domain.ErrInvalidStateTransition)

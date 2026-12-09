@@ -194,12 +194,68 @@ func TestAuditMemberIntegration_ProgramLifecycle(t *testing.T) {
 		t.Fatalf("first event = %+v; want the program before its creator's membership", events[0])
 	}
 
+	// Two more members: a mentor and an email invitation.
+	seedAuditMentor(t, pool)
+	const mentorID, inviteID = "00000000-0000-0000-0000-0000000000c6", "00000000-0000-0000-0000-0000000000c7"
+	if _, err := pool.Exec(context.Background(), `INSERT INTO program_members (id, program_id, user_id, member_type, status) VALUES ($1, $2, $3, 'mentor', 'approved')`, mentorID, created.ID, auditMentorUserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO program_members (id, program_id, member_type, status, email) VALUES ($1, $2, 'mentor', 'invited', 'cascade@example.org')`, inviteID, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	var creatorID string
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM program_members WHERE program_id = $1 AND member_type = 'program_admin'`, created.ID).Scan(&creatorID); err != nil {
+		t.Fatal(err)
+	}
+
 	resetAuditOutbox(t, pool)
 	if err := programs.Delete(captureCtx(), created.ID); err != nil {
 		t.Fatal(err)
 	}
 	members = mutations(auditEvents(t, pool), domain.AuditObjectProgramMember)
-	if len(members) != 1 || members[0].Action != "deleted" || members[0].Before["member_type"] != "program_admin" {
-		t.Fatalf("members deleted with the program = %+v", members)
+	deleted := map[string]int{}
+	for _, e := range members {
+		if e.Action != "deleted" || e.After != nil {
+			t.Fatalf("member event %+v; want only deletions", e)
+		}
+		deleted[e.ObjectUID]++
+	}
+	if len(members) != 3 || deleted[creatorID] != 1 || deleted[mentorID] != 1 || deleted[inviteID] != 1 {
+		t.Fatalf("members deleted with the program = %v; want exactly one deletion each for %s, %s and %s", deleted, creatorID, mentorID, inviteID)
+	}
+}
+
+// A claim that changes two rows records both events, so a failure after them must roll back
+// both rows and both events.
+func TestAuditMemberIntegration_FailedTwoRowClaimLeavesNothing(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	// A caller with no LF username: the access marker written after both events fails.
+	const caller = "00000000-0000-0000-0000-0000000000d5"
+	const requestID, inviteID = "00000000-0000-0000-0000-0000000000d6", "00000000-0000-0000-0000-0000000000d7"
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, name) VALUES ($1, 'No LFID')`, caller); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO program_members (id, program_id, user_id, member_type, status) VALUES ($1, $2, $3, 'mentor', 'requested')`, requestID, fixture.ProgramID, caller); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO program_members (id, program_id, member_type, status, email) VALUES ($1, $2, 'mentor', 'invited', 'nolfid@example.org')`, inviteID, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	repo := memberRepoWithCapture(pool)
+	if _, err := repo.ClaimEmailInvite(captureCtx(), inviteID, caller); err == nil {
+		t.Fatal("ClaimEmailInvite succeeded for a caller with no LF username; want the marker failure")
+	}
+	var invites, requested, outbox, revisions int
+	if err := pool.QueryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM program_members WHERE id = $1 AND status = 'invited' AND user_id IS NULL),
+		(SELECT COUNT(*) FROM program_members WHERE id = $2 AND status = 'requested'),
+		(SELECT COUNT(*) FROM audit_outbox),
+		(SELECT COUNT(*) FROM audit_resource_revisions)`, inviteID, requestID).Scan(&invites, &requested, &outbox, &revisions); err != nil {
+		t.Fatal(err)
+	}
+	if invites != 1 || requested != 1 || outbox != 0 || revisions != 0 {
+		t.Fatalf("after the failed claim: invitation %d, request %d, outbox %d, revisions %d; want 1, 1, 0, 0", invites, requested, outbox, revisions)
 	}
 }
