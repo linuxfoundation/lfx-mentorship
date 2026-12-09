@@ -158,9 +158,12 @@ of audit-rollout.md. Each step must hold before the next one starts.
    - a program edit returns 503;
    - `index_outbox` has no `pending` or `in_flight` `mentorship_program` rows;
    - the indexer's consumer has nothing left undelivered or unacknowledged on
-     `lfx.index.mentorship_program`. Check with the platform team: once the
-     type is required, the indexer rejects a legacy message still in the
-     queue, and a rejected delete can't be repaired.
+     `lfx.index.mentorship_program`, **and** has logged no handler or
+     exhausted-delivery errors for it since capture turned on. Any such error
+     is reconciled first. Check with the platform team: an empty queue doesn't
+     prove the legacy messages were applied, the indexer rejects a legacy
+     message still queued once the type is required, and the bootstrap can't
+     repair a failed delete, because its row is gone.
 2. **Mark the types required.** In one change for this environment only, add
    the three types to the indexer's `audit.requiredTypes` and add Mentorship's
    grants to this environment's audit policy. The indexer refuses to start with
@@ -208,7 +211,10 @@ this order:
 2. Turn both dispatch switches off. Undelivered events stay in the outbox.
 3. In one change, remove the three types from the indexer's
    `audit.requiredTypes` **and** remove Mentorship's grants for them from that
-   environment's audit policy.
+   environment's audit policy. Wait until every indexer replica is ready with
+   this configuration: a replica that still requires the types rejects the
+   legacy messages that step 4 resumes, and an update or delete can be lost
+   once its retries run out.
 4. Turn `captureEnabled` off. Program search updates go through the old path
    again.
 5. Clear `writesPaused`.
