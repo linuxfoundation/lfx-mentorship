@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 )
 
 // insertTermEnding inserts a term of the program with the given status that ends at end.
@@ -143,5 +144,31 @@ func TestProgramTermRepositoryIntegration_CloseEndedWaitsForReopen(t *testing.T)
 	var status models.ProgramTermStatus
 	if err := pool.QueryRow(ctx, `SELECT status FROM program_terms WHERE id = $1`, termID).Scan(&status); err != nil || status != models.ProgramTermStatusOpen {
 		t.Errorf("term status = %q, err = %v; want still open", status, err)
+	}
+}
+
+// With capture on, each automatic closing is recorded under Mentorship's service actor, and a
+// paused cutover closes nothing.
+func TestProgramTermRepositoryIntegration_CloseEndedIsAudited(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `UPDATE program_terms SET end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
+		t.Fatal(err)
+	}
+	paused := NewProgramTermRepository(pool)
+	paused.SetAuditCapture(NewAuditCapture(audit.Settings{CaptureEnabled: true, WritesPaused: true}, audit.NewBuilder(audit.DefaultSchemas()...)))
+	serviceCtx := domain.ContextWithAuditActor(ctx, "service:lfx-mentorship")
+	if _, err := paused.CloseEnded(serviceCtx, fixture.OpenTerm, time.Now()); !errors.Is(err, domain.ErrWritesPaused) {
+		t.Fatalf("paused CloseEnded = %v; want ErrWritesPaused", err)
+	}
+	repo := NewProgramTermRepository(pool)
+	repo.SetAuditCapture(liveCapture())
+	if _, err := repo.CloseEnded(serviceCtx, fixture.OpenTerm, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got := mutations(auditEvents(t, pool), domain.AuditObjectProgramTerm)
+	if len(got) != 1 || got[0].Actor != "service:lfx-mentorship" || got[0].Before["status"] != "open" || got[0].After["status"] != "closed" {
+		t.Fatalf("term events = %+v; want one closing by the service actor", got)
 	}
 }

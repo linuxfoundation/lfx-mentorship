@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -72,6 +73,27 @@ func scanProgram(row pgx.Row) (*models.Program, error) {
 	return &p, nil
 }
 
+// programIndexDocument builds a program's current search document, with its stats and skills.
+func programIndexDocument(ctx context.Context, tx pgx.Tx, program *models.Program) (ProgramIndexDocument, error) {
+	document := NewProgramIndexDocument(program)
+	if err := tx.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE member_type = 'mentor' AND status = 'approved'),
+			(SELECT COUNT(*) FROM applications a JOIN program_terms pt ON pt.id = a.program_term_id WHERE pt.program_id = $1 AND a.role = 'mentee' AND a.status = 'accepted'),
+			(SELECT COUNT(*) FROM applications a JOIN program_terms pt ON pt.id = a.program_term_id WHERE pt.program_id = $1 AND a.role = 'mentee' AND a.status = 'graduated')
+		FROM program_members
+		WHERE program_id = $1`, program.ID).Scan(&document.Stats.Mentors, &document.Stats.Mentees, &document.Stats.Graduated); err != nil {
+		return ProgramIndexDocument{}, fmt.Errorf("resolve program index stats: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(array_agg(skill ORDER BY skill), ARRAY[]::text[])
+		FROM program_skills
+		WHERE program_id = $1`, program.ID).Scan(&document.Skills); err != nil {
+		return ProgramIndexDocument{}, fmt.Errorf("resolve program index skills: %w", err)
+	}
+	return document, nil
+}
+
 func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, capture *AuditCapture, program *models.Program, action string) error {
 	// While capture is on, mentorship_program is an audited type: the indexer refuses its legacy
 	// messages, so nothing goes to index_outbox for it.
@@ -83,21 +105,9 @@ func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, capture *AuditCapture, 
 	if err != nil {
 		return err
 	}
-	document := NewProgramIndexDocument(program)
-	if err := tx.QueryRow(ctx, `
-		SELECT
-			COUNT(*) FILTER (WHERE member_type = 'mentor' AND status = 'approved'),
-			(SELECT COUNT(*) FROM applications a JOIN program_terms pt ON pt.id = a.program_term_id WHERE pt.program_id = $1 AND a.role = 'mentee' AND a.status = 'accepted'),
-			(SELECT COUNT(*) FROM applications a JOIN program_terms pt ON pt.id = a.program_term_id WHERE pt.program_id = $1 AND a.role = 'mentee' AND a.status = 'graduated')
-		FROM program_members
-		WHERE program_id = $1`, program.ID).Scan(&document.Stats.Mentors, &document.Stats.Mentees, &document.Stats.Graduated); err != nil {
-		return fmt.Errorf("resolve program index stats: %w", err)
-	}
-	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(array_agg(skill ORDER BY skill), ARRAY[]::text[])
-		FROM program_skills
-		WHERE program_id = $1`, program.ID).Scan(&document.Skills); err != nil {
-		return fmt.Errorf("resolve program index skills: %w", err)
+	document, err := programIndexDocument(ctx, tx, program)
+	if err != nil {
+		return err
 	}
 	data, err := json.Marshal(document)
 	if err != nil {
@@ -127,6 +137,10 @@ func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, capture *AuditCapture, 
 }
 
 func enqueueProgramIndexByID(ctx context.Context, tx pgx.Tx, capture *AuditCapture, programID string) error {
+	if capture.Enabled() {
+		// Copied or computed data changed: refresh after commit, under the program lock.
+		return queueProgramRefresh(ctx, tx, programID)
+	}
 	program, err := scanProgram(tx.QueryRow(ctx, `SELECT`+programSelectCols+programsWithFundingFrom+` WHERE programs.id = $1`, programID))
 	if err != nil {
 		return fmt.Errorf("load program for index refresh: %w", err)
@@ -910,6 +924,9 @@ func (r *ProgramRepository) Create(ctx context.Context, input models.ProgramCrea
 		span.RecordError(err)
 		return nil, err
 	}
+	if err := r.recordProgramCreated(ctx, tx, p.ID, nil); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit create program transaction: %w", err)
 	}
@@ -988,10 +1005,12 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 		span.RecordError(err)
 		return nil, err
 	}
+	termIDs := make([]string, 0, len(input.Terms))
 	for _, term := range input.Terms {
 		if term.ID == "" {
 			term.ID = uuid.NewString()
 		}
+		termIDs = append(termIDs, term.ID)
 		if term.Status == "" {
 			term.Status = models.ProgramTermStatusOpen
 		}
@@ -1009,6 +1028,9 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 	}
 	// createInTx indexed the program before its skills existed; refresh the snapshot.
 	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "created"); err != nil {
+		return nil, err
+	}
+	if err := r.recordProgramCreated(ctx, tx, program.ID, termIDs); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1039,6 +1061,16 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 		return nil, nil, fmt.Errorf("begin update program transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := lockProgramForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	var termsBefore map[string]*models.ProgramTerm
+	if input.Terms != nil {
+		if termsBefore, err = termIDsOfProgram(ctx, tx, r.audit, id); err != nil {
+			return nil, nil, err
+		}
+	}
 	if input.Status != nil {
 		var current models.ProgramStatus
 		if err := tx.QueryRow(ctx, `SELECT status FROM programs WHERE id = $1 FOR UPDATE`, id).Scan(&current); errors.Is(err, pgx.ErrNoRows) {
@@ -1158,6 +1190,22 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 	if err := enqueueProgramIndex(ctx, tx, r.audit, p, "updated"); err != nil {
 		return nil, nil, err
 	}
+	after, err := loadProgramAuditState(ctx, tx, r.audit, updatedID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := recordProgramChange(ctx, tx, r.audit, audit.ActionUpdated, before, after); err != nil {
+		return nil, nil, err
+	}
+	if input.Terms != nil {
+		termsAfter, err := termIDsOfProgram(ctx, tx, r.audit, updatedID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := recordTermDiff(ctx, tx, r.audit, termsBefore, termsAfter); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, fmt.Errorf("commit update program transaction: %w", err)
 	}
@@ -1183,6 +1231,15 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("lock program before delete: %w", err)
 	}
 	if err := lockProgramDescendants(ctx, tx, id); err != nil {
+		return err
+	}
+	// The cascade removes the terms with the program, so their states are read before the DELETE.
+	programBefore, err := loadProgramAuditState(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
+	termsBefore, err := loadProgramTermsForAudit(ctx, tx, r.audit, id)
+	if err != nil {
 		return err
 	}
 	applicationIDs, taskIDs, err := descendantIDsForProgram(ctx, tx, id)
@@ -1224,6 +1281,14 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	if err := enqueueProgramIndexDelete(ctx, tx, r.audit, id); err != nil {
+		return err
+	}
+	for _, term := range termsBefore {
+		if err := recordTermChange(ctx, tx, r.audit, audit.ActionDeleted, term, nil); err != nil {
+			return err
+		}
+	}
+	if err := recordProgramChange(ctx, tx, r.audit, audit.ActionDeleted, programBefore, nil); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1385,6 +1450,10 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 		return nil, fmt.Errorf("begin add skill transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := lockProgramForAudit(ctx, tx, r.audit, programID)
+	if err != nil {
+		return nil, err
+	}
 	err = tx.QueryRow(ctx,
 		`INSERT INTO program_skills (program_id, skill) VALUES ($1, $2)
 		 ON CONFLICT (program_id, skill) DO UPDATE SET skill = EXCLUDED.skill
@@ -1403,6 +1472,9 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 		return nil, fmt.Errorf("reload program for index update: %w", err)
 	}
 	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "updated"); err != nil {
+		return nil, err
+	}
+	if err := finishProgramUpdate(ctx, tx, r.audit, programID, before); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1424,6 +1496,10 @@ func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID 
 		return fmt.Errorf("begin delete skill transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := lockProgramForAudit(ctx, tx, r.audit, programID)
+	if err != nil {
+		return err
+	}
 
 	cmd, err := tx.Exec(ctx, `DELETE FROM program_skills WHERE id = $1 AND program_id = $2`, skillID, programID)
 	if err != nil {
@@ -1441,6 +1517,9 @@ func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID 
 		return fmt.Errorf("reload program for index update: %w", err)
 	}
 	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "updated"); err != nil {
+		return err
+	}
+	if err := finishProgramUpdate(ctx, tx, r.audit, programID, before); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

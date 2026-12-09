@@ -5,7 +5,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,35 +32,8 @@ type ApplicationService struct {
 	access      domain.AccessWaiter
 }
 
-// taskTemplate mirrors the shape stored in programs.task_templates JSONB.
-type taskTemplate struct {
-	Name        string       `json:"name"`
-	Description *string      `json:"description"`
-	SubmitFile  *string      `json:"submitFile"`
-	DueDate     *string      `json:"dueDate"`
-	Custom      templateFlag `json:"custom"`
-}
-
-// templateFlag is a task template's custom flag. Templates imported before the migration
-// normalized them store it as the legacy string "true", "false" or "undefined"; only "true" is set.
-type templateFlag bool
-
-func (f *templateFlag) UnmarshalJSON(data []byte) error {
-	var value bool
-	if err := json.Unmarshal(data, &value); err == nil {
-		*f = templateFlag(value)
-		return nil
-	}
-	var legacy string
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return err
-	}
-	*f = templateFlag(strings.EqualFold(strings.TrimSpace(legacy), "true"))
-	return nil
-}
-
-// prerequisite returns the template as applications clone it.
-func (t taskTemplate) prerequisite() models.PrerequisiteTemplate {
+// prerequisiteFromTemplate returns the template as applications clone it.
+func prerequisiteFromTemplate(t models.TaskTemplate) models.PrerequisiteTemplate {
 	var description *string
 	if t.Description != nil && strings.TrimSpace(*t.Description) != "" {
 		trimmed := strings.TrimSpace(*t.Description)

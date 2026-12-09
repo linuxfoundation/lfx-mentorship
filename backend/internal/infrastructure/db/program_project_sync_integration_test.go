@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 )
 
@@ -103,5 +104,32 @@ func TestProgramRepositoryIntegration_SyncProjectMetadata(t *testing.T) {
 	again, err := repo.SyncProjectMetadata(ctx, project, models.ProjectMetadata{Slug: "new-slug", Name: "New Name"})
 	if err != nil || len(again) != 0 {
 		t.Fatalf("second sync changed %v (err %v); want nothing, the programs are current", again, err)
+	}
+}
+
+// With capture on, a project refresh is a reindex at the program's unchanged revision, and nothing
+// goes to index_outbox.
+func TestProgramRepositoryIntegration_SyncProjectMetadataIsAReindex(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_resource_revisions (resource_type, resource_uid, revision) VALUES ('mentorship_program', $1, 4)`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	repo := programRepoWithCapture(pool)
+	serviceCtx := domain.ContextWithAuditActor(ctx, "service:lfx-mentorship")
+	if _, err := repo.SyncProjectMetadata(serviceCtx, "00000000-0000-0000-0000-000000000099", models.ProjectMetadata{Slug: "synced-slug", Name: "Synced Name"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := NewAuditRefresher(pool, repo.audit, "service:lfx-mentorship").RunOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("RunOnce = (%d, %v); want 1", n, err)
+	}
+	got := auditEvents(t, pool)
+	if len(got) != 1 || got[0].Origin != "reindex" || got[0].Revision != 4 || got[0].Actor != "service:lfx-mentorship" {
+		t.Fatalf("events = %+v; want one reindex at revision 4", got)
+	}
+	var indexed int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM index_outbox WHERE object_type = 'mentorship_program'`).Scan(&indexed); err != nil || indexed != 0 {
+		t.Fatalf("index_outbox program rows = %d (%v); want 0", indexed, err)
 	}
 }

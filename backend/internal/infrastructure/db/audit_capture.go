@@ -115,8 +115,10 @@ func (c *AuditCapture) Record(ctx context.Context, tx pgx.Tx, change auditChange
 			ON CONFLICT (resource_type, resource_uid) DO UPDATE SET revision = audit_resource_revisions.revision + 1
 			RETURNING revision, NOW()`, change.ObjectType, change.ObjectUID).Scan(&revision, &occurredAt)
 	case domain.AuditOriginReindex:
+		// clock_timestamp, not the transaction's start time: same-revision refreshes are ordered by
+		// occurred_at, and a refresh that read later must order later.
 		err = tx.QueryRow(ctx, `
-			SELECT revision, NOW() FROM audit_resource_revisions
+			SELECT revision, clock_timestamp() FROM audit_resource_revisions
 			WHERE resource_type = $1 AND resource_uid = $2`, change.ObjectType, change.ObjectUID).Scan(&revision, &occurredAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

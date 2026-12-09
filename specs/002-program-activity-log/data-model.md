@@ -58,6 +58,20 @@ Indexes:
 - The bootstrap inserts 1 where absent.
 - Rows are never deleted. Down migration aside, nothing resets them.
 
+### `audit_program_refreshes` (migration 010)
+
+| Column | Type | Rules |
+|---|---|---|
+| `program_uid` | `UUID PRIMARY KEY` | One row per program: concurrent requests merge |
+| `requested_on` | `TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()` | Updated by each new request |
+
+A write that changes copied or computed program data (counters, project metadata) queues a
+request in its own transaction instead of capturing a reindex there. `AuditRefresher` then locks
+the program row first, reads its revision and document together, and captures one `reindex` with a
+statement-time `occurred_at`. A request queued after the worker read it stays for the next round.
+This keeps a rename racing an acceptance, or two concurrent graduations, from leaving a stale
+count in search (PR #512 review), without inverting the lock order of the writes.
+
 ### Unchanged tables
 
 `programs`, `program_terms`, `program_members`, `program_skills` and `users` gain no columns.
