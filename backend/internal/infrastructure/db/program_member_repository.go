@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -325,6 +326,13 @@ func (r *ProgramMemberRepository) Create(ctx context.Context, programID string, 
 		span.RecordError(err)
 		return nil, fmt.Errorf("create program member: %w", err)
 	}
+	after, err := memberState(ctx, tx, r.audit, m)
+	if err != nil {
+		return nil, err
+	}
+	if err := recordMemberChange(ctx, tx, r.audit, audit.ActionCreated, nil, after); err != nil {
+		return nil, err
+	}
 	if isActiveMember(m) {
 		if err := enqueueMemberMarker(ctx, tx, m, "put"); err != nil {
 			return nil, err
@@ -373,13 +381,28 @@ func (r *ProgramMemberRepository) DeleteEmailInvite(ctx context.Context, id stri
 	ctx, span := programMemberTracer.Start(ctx, "db.program_members.DeleteEmailInvite")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.member_id", id))
-	cmd, err := r.pool.Exec(ctx, `DELETE FROM program_members WHERE id = $1 AND user_id IS NULL`, id)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete email invitation transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := loadMemberState(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
+	cmd, err := tx.Exec(ctx, `DELETE FROM program_members WHERE id = $1 AND user_id IS NULL`, id)
 	if err != nil {
 		span.RecordError(err)
 		return fmt.Errorf("delete email invitation: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {
 		return domain.ErrProgramMemberNotFound
+	}
+	if err := recordMemberChange(ctx, tx, r.audit, audit.ActionDeleted, before, nil); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit delete email invitation transaction: %w", err)
 	}
 	return nil
 }
@@ -417,6 +440,17 @@ func (r *ProgramMemberRepository) ClaimEmailInvite(ctx context.Context, id, user
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// Lock the invitation and the caller's own mentor row together, in ID order, as a program
+	// deletion locks its members: locking them one after the other could deadlock with it.
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM program_members
+		WHERE id = $1
+		   OR (program_id = (SELECT program_id FROM program_members WHERE id = $1) AND user_id = $2 AND member_type = 'mentor')
+		ORDER BY id
+		FOR UPDATE`, id, userID); err != nil {
+		return nil, fmt.Errorf("lock email invitation and caller mentor row: %w", err)
+	}
+
 	invite, err := scanProgramMember(tx.QueryRow(ctx, `SELECT `+programMemberCols+` FROM program_members WHERE id = $1 FOR UPDATE`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: email invitation no longer exists", domain.ErrInvalidStateTransition)
@@ -436,12 +470,23 @@ func (r *ProgramMemberRepository) ClaimEmailInvite(ctx context.Context, id, user
 		return nil, fmt.Errorf("load caller mentor row: %w", err)
 	}
 
+	inviteBefore, err := memberState(ctx, tx, r.audit, invite)
+	if err != nil {
+		return nil, err
+	}
 	var m *models.ProgramMember
 	if existing == nil {
 		m, err = scanProgramMember(tx.QueryRow(ctx, `UPDATE program_members SET user_id = $2, status = 'approved'
 			WHERE id = $1 RETURNING `+programMemberCols, id, userID))
 		if err != nil {
 			return nil, fmt.Errorf("claim email invitation: %w", err)
+		}
+		after, err := memberState(ctx, tx, r.audit, m)
+		if err != nil {
+			return nil, err
+		}
+		if err := recordMemberChange(ctx, tx, r.audit, audit.ActionUpdated, inviteBefore, after); err != nil {
+			return nil, err
 		}
 	} else {
 		if existing.Status == nil || !slices.Contains(claimReusableStatuses, *existing.Status) {
@@ -454,6 +499,21 @@ func (r *ProgramMemberRepository) ClaimEmailInvite(ctx context.Context, id, user
 			WHERE id = $1 RETURNING `+programMemberCols, existing.ID, invite.Email))
 		if err != nil {
 			return nil, fmt.Errorf("approve caller mentor row: %w", err)
+		}
+		// Two rows changed: the email invitation is gone and the caller's own row is approved.
+		existingBefore, err := memberState(ctx, tx, r.audit, existing)
+		if err != nil {
+			return nil, err
+		}
+		after, err := memberState(ctx, tx, r.audit, m)
+		if err != nil {
+			return nil, err
+		}
+		if err := recordMemberChange(ctx, tx, r.audit, audit.ActionDeleted, inviteBefore, nil); err != nil {
+			return nil, err
+		}
+		if err := recordMemberChange(ctx, tx, r.audit, audit.ActionUpdated, existingBefore, after); err != nil {
+			return nil, err
 		}
 	}
 
@@ -532,6 +592,17 @@ func (r *ProgramMemberRepository) update(ctx context.Context, id string, input m
 	if err != nil {
 		return nil, fmt.Errorf("update program member: %w", err)
 	}
+	before, err := memberState(ctx, tx, r.audit, current)
+	if err != nil {
+		return nil, err
+	}
+	after, err := memberState(ctx, tx, r.audit, m)
+	if err != nil {
+		return nil, err
+	}
+	if err := recordMemberChange(ctx, tx, r.audit, audit.ActionUpdated, before, after); err != nil {
+		return nil, err
+	}
 	if isActiveMember(current) || isActiveMember(m) {
 		op := "remove"
 		if isActiveMember(m) {
@@ -580,6 +651,13 @@ func (r *ProgramMemberRepository) Delete(ctx context.Context, id string) error {
 	}
 	if cmd.RowsAffected() == 0 {
 		return domain.ErrProgramMemberNotFound
+	}
+	before, err := memberState(ctx, tx, r.audit, current)
+	if err != nil {
+		return err
+	}
+	if err := recordMemberChange(ctx, tx, r.audit, audit.ActionDeleted, before, nil); err != nil {
+		return err
 	}
 	if isActiveMember(current) {
 		if err := enqueueMemberMarker(ctx, tx, current, "remove"); err != nil {

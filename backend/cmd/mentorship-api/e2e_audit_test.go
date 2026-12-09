@@ -172,3 +172,44 @@ func TestE2EAuditPausedWritesReturn503(t *testing.T) {
 		t.Fatalf("a paused write captured %d events", n)
 	}
 }
+
+func TestE2EAuditPublishesMembershipChanges(t *testing.T) {
+	reset(t)
+	api := auditServer(t, audit.Settings{MutationDispatchEnabled: true})
+	admin := on(signIn(t, "audit-member-admin"), api)
+	// Members can only be added to a published program.
+	p := publishProgram(t, admin, "Audited Members Program")
+	mentor := on(signIn(t, "audit-invitee"), api)
+
+	var invited struct {
+		ID string `json:"id"`
+	}
+	admin.mustJSON(t, http.MethodPost, "/programs/"+p.ID+"/members", map[string]any{"lfid": mentor.LFID, "member_type": "mentor"}, http.StatusCreated, &invited)
+	mentor.call(t, http.MethodPost, "/me/program-memberships/"+invited.ID+"/decline", nil).expect(http.StatusNoContent)
+
+	var invite, decline *auditMessage
+	eventually(t, 10*time.Second, "the invitation and the decline to be published", func() bool {
+		invite, decline = nil, nil
+		for _, m := range auditMessages(t, domain.AuditObjectProgramMember) {
+			if m.IndexingConfig.ObjectID != invited.ID || m.Audit.Content == nil {
+				continue
+			}
+			switch {
+			case m.Action == "created":
+				invite = &m
+			case m.Action == "updated" && m.Audit.Content.After["status"] == "declined":
+				decline = &m
+			}
+		}
+		return invite != nil && decline != nil
+	})
+	if invite.Audit.Attribution.ActorRef != "user:audit-member-admin" || invite.Audit.Content.After["status"] != "invited" || invite.Audit.Content.After["username"] != mentor.LFID {
+		t.Fatalf("invitation = %+v", invite.Audit)
+	}
+	if decline.Audit.Attribution.ActorRef != "user:"+mentor.LFID || decline.SchemaVersion != 2 {
+		t.Fatalf("decline = %+v; want the mentor as actor", decline.Audit)
+	}
+	if decline.IndexingConfig.HistoryCheckObject != "mentorship_program:"+p.ID || decline.IndexingConfig.HistoryCheckRelation != "auditor" {
+		t.Fatalf("member history access = %s#%s", decline.IndexingConfig.HistoryCheckObject, decline.IndexingConfig.HistoryCheckRelation)
+	}
+}

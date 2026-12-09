@@ -183,6 +183,16 @@ func (r *ProgramRepository) recordProgramCreated(ctx context.Context, tx pgx.Tx,
 	if err := recordProgramChange(ctx, tx, r.audit, audit.ActionCreated, nil, after); err != nil {
 		return err
 	}
+	// The creator's Program Admin membership, added with the program.
+	members, err := loadProgramMembersForAudit(ctx, tx, r.audit, programID)
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		if err := recordMemberChange(ctx, tx, r.audit, audit.ActionCreated, nil, member); err != nil {
+			return err
+		}
+	}
 	for _, termID := range termIDs {
 		term, err := loadTermForAudit(ctx, tx, r.audit, termID)
 		if err != nil {

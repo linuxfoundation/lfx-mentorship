@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,5 +122,24 @@ func TestProgramTermSnapshotFields(t *testing.T) {
 	}
 	if snapshot.StartDateTime != nil {
 		t.Fatal("an unset date must be null")
+	}
+}
+
+func TestProgramMemberSnapshotFields(t *testing.T) {
+	approved := models.ProgramMemberStatusApproved
+	email := "invitee@example.org"
+	username := "jdoe"
+	snapshot := models.NewProgramMemberSnapshot(&models.ProgramMember{ID: "m1", MemberType: models.MemberTypeMentor, Status: &approved, Email: &email}, &username)
+	if got := keys(t, snapshot); !equalStrings(got, []string{"member_type", "status", "username"}) {
+		t.Fatalf("member snapshot keys = %v", got)
+	}
+	data, _ := json.Marshal(snapshot)
+	if strings.Contains(string(data), "@") {
+		t.Fatalf("member snapshot %s contains an email address", data)
+	}
+	invite := models.NewProgramMemberSnapshot(&models.ProgramMember{ID: "m2", MemberType: models.MemberTypeMentor, Email: &email}, nil)
+	data, _ = json.Marshal(invite)
+	if string(data) != `{"member_type":"mentor","status":null,"username":null}` {
+		t.Fatalf("email invitation snapshot = %s", data)
 	}
 }

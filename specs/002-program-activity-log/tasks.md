@@ -432,11 +432,11 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T044 [P] [US2] Unit test in `backend/internal/domain/models/audit_snapshot_test.go` (create
+- [X] T044 [P] [US2] Unit test in `backend/internal/domain/models/audit_snapshot_test.go` (create
   the file if US1's T028 has not): the
   member snapshot fields are exact, `username` is null for an email invitation, and no field
   value contains `@` (FR-008)
-- [ ] T045 [P] [US2] Integration test in
+- [X] T045 [P] [US2] Integration test in
   `backend/internal/infrastructure/db/audit_member_integration_test.go`:
   - each member path produces one event per changed member row, with the right actor:
     - `Create` (invite, add, request);
@@ -451,25 +451,26 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   - self-service actions are recorded with the mentor as actor;
   - the program creator's automatic Program Admin membership is recorded;
   - deleting a program with 3 members produces 3 member `deleted` events.
-- [ ] T046 [US2] Add to `backend/cmd/mentorship-api/e2e_audit_test.go`, creating it with T031's
+- [X] T046 [US2] Add to `backend/cmd/mentorship-api/e2e_audit_test.go`, creating it with T031's
   setup (capture and mutation dispatch on, fixture token file) if US1 has not:
   - inviting a mentor through the API publishes on `lfx.index.mentorship_program_member`;
-  - a mentor's withdraw is published with that mentor's `actor_ref`.
+  - a mentor's own change is published with that mentor's `actor_ref`. The e2e test uses the mentor
+    declining an invitation, which needs no mentor-profile fixture; T045 covers withdrawal.
 
 ### Implementation for User Story 2
 
-- [ ] T047 [P] [US2] Create `ProgramMemberSnapshot`, with a constructor from `models.ProgramMember`
+- [X] T047 [P] [US2] Create `ProgramMemberSnapshot`, with a constructor from `models.ProgramMember`
   and the user's LF username, in `backend/internal/domain/models/audit_snapshot.go` (create the
   file if US1's T032 has not). The fields
   are `data-model.md` `mentorship_program_member.v1.member_type`,
   `mentorship_program_member.v1.status` and `mentorship_program_member.v1.username`
-- [ ] T048 [US2] Register the closed `mentorship_program_member.v1` validator in
+- [X] T048 [US2] Register the closed `mentorship_program_member.v1` validator in
   `backend/internal/infrastructure/audit/schemas.go`, and test it in `schemas_test.go`. Create
   both files if US1's T033 has not
-- [ ] T049 [US2] Add `NewProgramMemberIndexDocument` and `NewProgramMemberIndexConfig` (contracts/
+- [X] T049 [US2] Add `NewProgramMemberIndexDocument` and `NewProgramMemberIndexConfig` (contracts/
   audit-events.md: member `data` and `indexing_config`, no email) in
   `backend/internal/infrastructure/db/program_member_index.go`, with `program_member_index_test.go`
-- [ ] T050 [US2] Capture member mutations in
+- [X] T050 [US2] Capture member mutations in
   `backend/internal/infrastructure/db/program_member_repository.go`:
   - `Gate` before each write;
   - `Create`, `Update`, `UpdateIfStatus`, `Delete`, `ClaimEmailInvite` and `DeleteEmailInvite`;
@@ -478,10 +479,12 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
 
   Also record the creator's Program Admin membership inside `createInTx` in
   `backend/internal/infrastructure/db/program_repository.go`
-- [ ] T051 [US2] In `backend/internal/infrastructure/db/user_repository.go`, when an upsert
+- [X] T051 [US2] In `backend/internal/infrastructure/db/user_repository.go`, when an upsert
   changes a user's `lfid`, record a `reindex` for each of that user's memberships, since the
-  member username is copied data (FR-006)
-- [ ] T052 [US2] Extend the `ProgramRepository.Delete` cascade from T038 in
+  member username is copied data (FR-006). Resolved in PR #513 review: no code path changes `lfid`.
+  `UserService.Update` rejects it and the sign-in upsert matches on it, so no refresh is wired. A raw
+  SQL fix of `lfid` is ruled out while capture is on (T061)
+- [X] T052 [US2] Extend the `ProgramRepository.Delete` cascade from T038 in
   `backend/internal/infrastructure/db/program_repository.go` to snapshot every member and record
   its `deleted` mutation before the `DELETE`
 - [ ] T053 [P] [US2] Add the member label function (the status-transition table in data-model.md

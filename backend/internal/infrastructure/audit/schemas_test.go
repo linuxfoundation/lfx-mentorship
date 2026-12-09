@@ -67,3 +67,18 @@ func TestProgramTermSchemaAcceptsTheSnapshotAndNothingMore(t *testing.T) {
 		t.Fatal("a snapshot with an extra field was accepted")
 	}
 }
+
+func TestProgramMemberSchemaAcceptsTheSnapshotAndNothingMore(t *testing.T) {
+	approved := models.ProgramMemberStatusApproved
+	username := "jdoe"
+	raw := mustJSON(t, models.NewProgramMemberSnapshot(&models.ProgramMember{MemberType: models.MemberTypeMentor, Status: &approved}, &username))
+	if err := audit.ProgramMemberSchema.Validate(raw); err != nil {
+		t.Fatalf("member snapshot rejected: %v", err)
+	}
+	if err := audit.ProgramMemberSchema.Validate(withExtraField(t, raw)); err == nil {
+		t.Fatal("a member snapshot with an email field was accepted")
+	}
+	if err := audit.ProgramMemberSchema.Validate(json.RawMessage(`{"member_type":"mentor","status":null,"username":null}`)); err != nil {
+		t.Fatalf("an email invitation snapshot was rejected: %v", err)
+	}
+}
