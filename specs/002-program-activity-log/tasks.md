@@ -532,7 +532,7 @@ value as `before`.
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T056 [P] [US3] Integration test in
+- [X] T056 [P] [US3] Integration test in
   `backend/internal/infrastructure/db/audit_bootstrap_integration_test.go`:
   - the bootstrap writes one `backfill` per row, with no content and revision 1;
   - a second run writes nothing;
@@ -547,7 +547,7 @@ value as `before`.
 
 ### Implementation for User Story 3
 
-- [ ] T057 [US3] Add paged bootstrap queries to
+- [X] T057 [US3] Add paged bootstrap queries to
   `backend/internal/infrastructure/db/audit_bootstrap.go`. For each program, term and member:
   - lock the row;
   - insert `data-model.md` `audit_resource_revisions.revision` = 1 where absent;
@@ -559,15 +559,16 @@ value as `before`.
     `audit_outbox.resource_revision`;
   - a `--refresh` path for re-adoption after a rollback (research R13). For every row it advances
     `data-model.md` `audit_resource_revisions.revision` by one and appends a fresh `backfill`.
-- [ ] T058 [US3] Create the command `backend/cmd/audit-bootstrap/main.go` with `--dry-run`, a
+- [X] T058 [US3] Create the command `backend/cmd/audit-bootstrap/main.go` with `--dry-run`, a
   normal run, `--refresh` and `--verify` (contracts/configuration.md "Commands"). The dry run also
   lists programs with no LF project, whose snapshot capture refuses (PR #512 review). Its output is
   counts only, with no personal data. `--verify` reports delivery. Indexer-side reconciliation is
   a separate rollout gate (T066, quickstart.md §3)
-- [ ] T059 [US3] Build the new binary in `backend/Dockerfile` and `backend/Makefile`. Add a
+- [X] T059 [US3] Build the new binary in `backend/Dockerfile` and `backend/Makefile`. Add a
   disabled-by-default one-off Job template,
   `backend/charts/lfx-mentorship-backend/templates/job-audit-bootstrap.yaml`, modeled on
-  `job-approver-sync.yaml`
+  `job-approver-sync.yaml`. Note: the Makefile builds only `mentorship-api`, and no other job
+  binary, so it is unchanged; `go build ./...` in CI covers the new command
 
 **Checkpoint**: All three stories work. The feature is ready for rollout.
 

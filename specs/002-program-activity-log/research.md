@@ -231,7 +231,8 @@ Sources:
   Every failed attempt is logged as an error naming the event ID, the type and the reason, never
   the payload. `expvar` counters match the index relay's. Sent rows are kept for
   `AUDIT_OUTBOX_RETENTION` (default 30 days), then pruned in batches. Dead-letter and pending rows
-  are never pruned. The existing `outbox-repair` command gains an `audit` mode that requeues
+  are never pruned, and neither is each resource's newest `backfill`, which keeps
+  `audit-bootstrap` idempotent and `--verify` meaningful after the retention window. The existing `outbox-repair` command gains an `audit` mode that requeues
   retained events, keeping their original event ID and content. The relay attaches fresh
   authentication at dispatch. It covers two kinds of event:
   - `dead_letter` events, which the relay gave up on;

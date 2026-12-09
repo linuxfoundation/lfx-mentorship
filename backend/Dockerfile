@@ -37,7 +37,10 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     -o /build/term-status ./cmd/term-status \
  && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags "-s -w" \
-    -o /build/program-project-sync ./cmd/program-project-sync
+    -o /build/program-project-sync ./cmd/program-project-sync \
+ && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags "-s -w" \
+    -o /build/audit-bootstrap ./cmd/audit-bootstrap
 
 # Runtime stage
 # Distroless static image minimizes runtime attack surface while retaining CA certs.
@@ -53,6 +56,7 @@ COPY --from=builder /build/approver-admin ./approver-admin
 COPY --from=builder /build/user-backfill ./user-backfill
 COPY --from=builder /build/term-status ./term-status
 COPY --from=builder /build/program-project-sync ./program-project-sync
+COPY --from=builder /build/audit-bootstrap ./audit-bootstrap
 
 EXPOSE 8080
 

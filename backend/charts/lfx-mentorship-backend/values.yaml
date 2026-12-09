@@ -288,6 +288,26 @@ audit:
   # How long sent events stay as the repair source; whole hours, at least 48h.
   outboxRetention: 720h
 
+# ── Job: audit-bootstrap ─────────────────────────────────────────────────────
+# Registers existing programs, terms and members with the indexer before audit
+# mutation dispatch goes live (docs: specs/002-program-activity-log/quickstart.md
+# §3). Runs once after the sync that enables it; turn it off again afterwards.
+auditBootstrapJob:
+  enabled: false
+  # dry-run | run | verify | refresh. run and refresh need audit.captureEnabled
+  # and audit.writesPaused. refresh re-registers every row each time it runs:
+  # use it once, for re-adoption after a rollback.
+  mode: dry-run
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  activeDeadlineSeconds: 3600
+  backoffLimit: 0
+
 # allowLocalAuthBypass — opt-in, defaults to false.
 #
 # Permits config.DISABLED_MOCK_LOCAL_PRINCIPAL / ALLOW_MOCK_LOCAL_PRINCIPAL_BYPASS
