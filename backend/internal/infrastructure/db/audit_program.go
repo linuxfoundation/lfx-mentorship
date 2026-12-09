@@ -106,27 +106,10 @@ func finishProgramUpdate(ctx context.Context, tx pgx.Tx, capture *AuditCapture, 
 	return recordProgramChange(ctx, tx, capture, audit.ActionUpdated, before, after)
 }
 
-// reindexProgram refreshes a program's search document without adding history: the change was to
-// copied or computed data (counters, project metadata).
-//
-// It reads the revision before the document and records that revision. A program mutation that
-// commits in between then leaves the document newer than its revision, never older; the indexer
-// drops a refresh older than what it has applied, and the mutation's own event carries the newer
-// document. This avoids taking the program lock here: callers reach this path holding term or
-// application row locks, and a program update locks the program before those rows.
+// reindexProgram captures a refresh of a program's search document, which adds no history. The
+// caller holds the program row lock (AuditRefresher), so the revision Record reads and the document
+// read here describe the same committed state.
 func reindexProgram(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id string) error {
-	if !capture.Enabled() {
-		return nil
-	}
-	var revision int64
-	err := tx.QueryRow(ctx, `SELECT revision FROM audit_resource_revisions WHERE resource_type = $1 AND resource_uid = $2`,
-		domain.AuditObjectProgram, id).Scan(&revision)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // not bootstrapped yet: the bootstrap registers the latest state
-	}
-	if err != nil {
-		return fmt.Errorf("read program %s revision: %w", id, err)
-	}
 	state, err := loadProgramAuditState(ctx, tx, capture, id)
 	if err != nil || state == nil {
 		return err
@@ -140,7 +123,6 @@ func reindexProgram(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id st
 		Data:           state.document,
 		IndexingConfig: newProgramAuditIndexConfig(state.program),
 		ScopeAfter:     programScope(state.program),
-		PinnedRevision: revision,
 	})
 }
 

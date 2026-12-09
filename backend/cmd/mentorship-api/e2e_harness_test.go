@@ -210,7 +210,7 @@ func reset(t *testing.T) {
 	ctx := context.Background()
 	if _, err := e2e.pool.Exec(ctx, `TRUNCATE users, user_profiles, programs, program_skills, program_funding_stats,
 		program_terms, program_members, applications, tasks, quarantined_tasks, mentorship_approver_team_members,
-		fga_outbox, index_outbox, object_deletions, audit_outbox, audit_resource_revisions RESTART IDENTITY CASCADE`); err != nil {
+		fga_outbox, index_outbox, object_deletions, audit_outbox, audit_resource_revisions, audit_program_refreshes RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("reset tables: %v", err)
 	}
 	for _, name := range []string{"E2E_FGA", "E2E_INDEX"} {

@@ -121,6 +121,9 @@ func TestProgramRepositoryIntegration_SyncProjectMetadataIsAReindex(t *testing.T
 	if _, err := repo.SyncProjectMetadata(serviceCtx, "00000000-0000-0000-0000-000000000099", models.ProjectMetadata{Slug: "synced-slug", Name: "Synced Name"}); err != nil {
 		t.Fatal(err)
 	}
+	if n, err := NewAuditRefresher(pool, repo.audit, "service:lfx-mentorship").RunOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("RunOnce = (%d, %v); want 1", n, err)
+	}
 	got := auditEvents(t, pool)
 	if len(got) != 1 || got[0].Origin != "reindex" || got[0].Revision != 4 || got[0].Actor != "service:lfx-mentorship" {
 		t.Fatalf("events = %+v; want one reindex at revision 4", got)

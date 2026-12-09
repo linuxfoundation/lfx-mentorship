@@ -138,7 +138,8 @@ func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, capture *AuditCapture, 
 
 func enqueueProgramIndexByID(ctx context.Context, tx pgx.Tx, capture *AuditCapture, programID string) error {
 	if capture.Enabled() {
-		return reindexProgram(ctx, tx, capture, programID)
+		// Copied or computed data changed: refresh after commit, under the program lock.
+		return queueProgramRefresh(ctx, tx, programID)
 	}
 	program, err := scanProgram(tx.QueryRow(ctx, `SELECT`+programSelectCols+programsWithFundingFrom+` WHERE programs.id = $1`, programID))
 	if err != nil {

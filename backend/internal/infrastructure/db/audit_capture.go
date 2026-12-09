@@ -72,10 +72,6 @@ type auditChange struct {
 	IndexingConfig *types.IndexingConfig
 	ScopeBefore    []string
 	ScopeAfter     []string
-	// PinnedRevision, for a reindex, is the revision read before Data was loaded. Using it, rather
-	// than reading the revision again after the load, means a mutation committed in between can
-	// never pair an older document with its newer revision.
-	PinnedRevision int64
 }
 
 // errNoAuditActor means an audited write ran with no actor in its context. The contract forbids
@@ -119,13 +115,10 @@ func (c *AuditCapture) Record(ctx context.Context, tx pgx.Tx, change auditChange
 			ON CONFLICT (resource_type, resource_uid) DO UPDATE SET revision = audit_resource_revisions.revision + 1
 			RETURNING revision, NOW()`, change.ObjectType, change.ObjectUID).Scan(&revision, &occurredAt)
 	case domain.AuditOriginReindex:
-		if change.PinnedRevision > 0 {
-			revision = change.PinnedRevision
-			err = tx.QueryRow(ctx, `SELECT NOW()`).Scan(&occurredAt)
-			break
-		}
+		// clock_timestamp, not the transaction's start time: same-revision refreshes are ordered by
+		// occurred_at, and a refresh that read later must order later.
 		err = tx.QueryRow(ctx, `
-			SELECT revision, NOW() FROM audit_resource_revisions
+			SELECT revision, clock_timestamp() FROM audit_resource_revisions
 			WHERE resource_type = $1 AND resource_uid = $2`, change.ObjectType, change.ObjectUID).Scan(&revision, &occurredAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

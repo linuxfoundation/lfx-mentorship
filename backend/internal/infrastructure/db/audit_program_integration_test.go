@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -223,9 +224,70 @@ func TestAuditProgramIntegration_RefreshesAreReindexes(t *testing.T) {
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The write only queues the refresh; the refresher captures it after commit.
+	if got := auditEvents(t, pool); len(got) != 0 {
+		t.Fatalf("the write captured %+v; want only a queued refresh", got)
+	}
+	if n, err := NewAuditRefresher(pool, repo.audit, "service:lfx-mentorship").RunOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("RunOnce = (%d, %v); want 1", n, err)
+	}
 	got := auditEvents(t, pool)
-	if len(got) != 1 || got[0].Origin != "reindex" || got[0].Revision != 1 || got[0].Before != nil {
+	if len(got) != 1 || got[0].Origin != "reindex" || got[0].Revision != 1 || got[0].Before != nil || got[0].Actor != "service:lfx-mentorship" {
 		t.Fatalf("refresh = %+v; want one reindex at the unchanged revision 1", got)
+	}
+	var queued int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_program_refreshes`).Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("queued refreshes = %d (%v); want 0", queued, err)
+	}
+}
+
+// A refresh waits for a program change in progress and records the revision that change committed,
+// so a rename racing an acceptance cannot leave the acceptance's counts behind a newer revision.
+func TestAuditProgramIntegration_RefreshWaitsForAProgramChange(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_resource_revisions (resource_type, resource_uid, revision) VALUES ('mentorship_program', $1, 1)`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_program_refreshes (program_uid) VALUES ($1)`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	// A rename holds the program and moves it to revision 2.
+	rename, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rename.Rollback(ctx) }()
+	if _, err := rename.Exec(ctx, `SELECT id FROM programs WHERE id = $1 FOR UPDATE`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rename.Exec(ctx, `UPDATE programs SET name = 'Renamed meanwhile' WHERE id = $1`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rename.Exec(ctx, `UPDATE audit_resource_revisions SET revision = 2 WHERE resource_uid = $1`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewAuditRefresher(pool, liveCapture(), "service:lfx-mentorship").RunOnce(ctx)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("the refresh finished (%v) while the program change held the program", err)
+	default:
+	}
+	if err := rename.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	got := auditEvents(t, pool)
+	if len(got) != 1 || got[0].Origin != "reindex" || got[0].Revision != 2 {
+		t.Fatalf("refresh = %+v; want a reindex at the committed revision 2", got)
 	}
 }
 

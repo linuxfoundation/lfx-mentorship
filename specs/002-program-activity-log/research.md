@@ -70,6 +70,11 @@ Sources:
   - the bootstrap sets it to 1 for every existing row that has none;
   - rows are never deleted.
 
+  Refreshes of program counters and project metadata are captured after commit: the write queues
+  a request (`audit_program_refreshes`), and a worker locks the program, then reads its revision and
+  document together (data-model.md). A refresh captured inside the counter-changing write could
+  record a document older than a concurrently committed revision.
+
   The no-row rule matters during the rollout. While writes to the three types are paused,
   other writes keep refreshing them: application decisions (program counters), the
   project-sync CronJob, and sign-in upserts (member usernames). Before the

@@ -205,6 +205,11 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	}
 
 	relayCtx, relayCancel := context.WithCancel(ctx)
+	if cfg.Audit.CaptureEnabled {
+		refresher := db.NewAuditRefresher(pool, auditCapture, cfg.Audit.ServiceActor)
+		refresher.SetLogger(logger)
+		go refresher.Run(relayCtx, cfg.Audit.RelayInterval)
+	}
 	if logoStore != nil || attachmentStore != nil {
 		relayBuckets := map[domain.ObjectBucket]objectstore.RelayBucket{}
 		if logoStore != nil {
