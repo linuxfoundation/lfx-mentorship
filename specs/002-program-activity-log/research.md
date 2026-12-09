@@ -322,7 +322,9 @@ Sources:
        Mentorship's `mutation` and `reindex` grants for them from that environment's audit
        policy**. The indexer refuses to start with grants for types that are not required. The
        same rule is why the grants are added per environment, together with that environment's
-       required types (task T065);
+       required types (task T065). Wait until every indexer replica is ready with this
+       configuration before step 4, or a replica still requiring the types rejects the resumed
+       legacy messages;
     4. turn capture off, so legacy indexing resumes;
     5. unpause writes.
 

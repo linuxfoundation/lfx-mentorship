@@ -578,7 +578,7 @@ value as `before`.
 
 **Purpose**: Repair tooling, docs, platform config, the rollout, and the launch
 
-- [ ] T060 [P] Add an `audit` mode to `backend/cmd/outbox-repair/main.go`, with tests, that
+- [X] T060 [P] Add an `audit` mode to `backend/cmd/outbox-repair/main.go`, with tests, that
   requeues retained audit events with their original event ID and content (FR-008a, research
   R12). The relay attaches fresh authentication at dispatch:
   - `--event-id <id>` requeues one event in `dead_letter` **or** `sent` state. A `sent` event may
@@ -587,7 +587,7 @@ value as `before`.
     for reconciling after an indexer exhausted-delivery alert.
 
   Test that a requeued `sent` event goes out again with an unchanged `event_id` and message
-- [ ] T061 [P] Update `docs/activity-log.md`:
+- [X] T061 [P] Update `docs/activity-log.md`:
   - the switches and rollout steps (quickstart.md §3);
   - the application rollback order (research R16);
   - the rule that program, term and member data may only be changed through the backend's
