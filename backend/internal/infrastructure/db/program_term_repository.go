@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -218,6 +219,9 @@ func (r *ProgramTermRepository) Create(ctx context.Context, input models.Program
 		span.RecordError(err)
 		return nil, fmt.Errorf("create program term: %w", err)
 	}
+	if err := recordTermChange(ctx, tx, r.audit, audit.ActionCreated, nil, t); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit create program term transaction: %w", err)
 	}
@@ -257,6 +261,11 @@ func (r *ProgramTermRepository) Update(ctx context.Context, id string, input mod
 		}
 	}
 
+	before, err := loadTermForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return nil, err
+	}
+
 	const q = `
 		UPDATE program_terms SET
 			name                   = COALESCE($2, name),
@@ -278,6 +287,9 @@ func (r *ProgramTermRepository) Update(ctx context.Context, id string, input mod
 	if err != nil {
 		span.RecordError(err)
 		return nil, fmt.Errorf("update program term: %w", err)
+	}
+	if err := recordTermChange(ctx, tx, r.audit, audit.ActionUpdated, before, t); err != nil {
+		return nil, err
 	}
 	if input.Status != nil {
 		if err := enqueueProgramIndexByID(ctx, tx, r.audit, t.ProgramID); err != nil {
@@ -395,6 +407,10 @@ func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: term has %d application(s)", domain.ErrStateLocked, count)
 	}
 
+	before, err := loadTermForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
 	cmd, err := tx.Exec(ctx, `UPDATE program_terms SET status = 'deleted', updated_on = NOW() WHERE id = $1`, id)
 	if err != nil {
 		span.RecordError(err)
@@ -402,6 +418,14 @@ func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
 	}
 	if cmd.RowsAffected() == 0 {
 		return domain.ErrProgramTermNotFound
+	}
+	// A soft delete keeps the row, so it is recorded as an update to status deleted.
+	after, err := loadTermForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
+	if err := recordTermChange(ctx, tx, r.audit, audit.ActionUpdated, before, after); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit delete program term transaction: %w", err)
@@ -557,10 +581,17 @@ func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now t
 
 // closeTerm sets a locked term to closed and refreshes its program's search document.
 func closeTerm(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id string) (*models.ProgramTerm, error) {
+	before, err := loadTermForAudit(ctx, tx, capture, id)
+	if err != nil {
+		return nil, err
+	}
 	closed := models.ProgramTermStatusClosed
 	updated, err := scanProgramTerm(tx.QueryRow(ctx, `UPDATE program_terms SET status = $2 WHERE id = $1 RETURNING`+programTermCols, id, closed))
 	if err != nil {
 		return nil, fmt.Errorf("close term: %w", err)
+	}
+	if err := recordTermChange(ctx, tx, capture, audit.ActionUpdated, before, updated); err != nil {
+		return nil, err
 	}
 	if err := enqueueProgramIndexByID(ctx, tx, capture, updated.ProgramID); err != nil {
 		return nil, err

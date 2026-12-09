@@ -545,7 +545,7 @@ func (s *ProgramService) CreateEnrollment(ctx context.Context, input models.Prog
 				return nil, err
 			}
 		}
-		templates := make([]taskTemplate, 0, len(prerequisites))
+		templates := make([]models.TaskTemplate, 0, len(prerequisites))
 		for _, prerequisite := range prerequisites {
 			if !prerequisite.Required {
 				continue
@@ -555,7 +555,7 @@ func (s *ProgramService) CreateEnrollment(ctx context.Context, input models.Prog
 				value := taskSubmitFileRequired
 				submitFile = &value
 			}
-			templates = append(templates, taskTemplate{Name: prerequisite.Name, Description: prerequisite.Description, SubmitFile: submitFile, DueDate: prerequisite.DueDate})
+			templates = append(templates, models.TaskTemplate{Name: prerequisite.Name, Description: prerequisite.Description, SubmitFile: submitFile, DueDate: prerequisite.DueDate})
 		}
 		marshaled, _ := json.Marshal(templates)
 		// The same rules a program update applies, so names are unique as the sync matches them.
@@ -909,17 +909,17 @@ func normalizeTaskTemplates(raw, current json.RawMessage) (json.RawMessage, erro
 	if err := json.Unmarshal(raw, &incoming); err != nil || incoming == nil {
 		return nil, fmt.Errorf("%w: task_templates must be an array of templates", domain.ErrInvalidInput)
 	}
-	var existing []taskTemplate
+	var existing []models.TaskTemplate
 	if len(current) > 0 {
 		if err := json.Unmarshal(current, &existing); err != nil {
 			return nil, fmt.Errorf("decode current task templates: %w", err)
 		}
 	}
-	customByName := make(map[string]templateFlag, len(existing))
+	customByName := make(map[string]models.TaskTemplateFlag, len(existing))
 	for _, template := range existing {
 		customByName[models.PrerequisiteKey(template.Name)] = template.Custom
 	}
-	templates := make([]taskTemplate, 0, len(incoming))
+	templates := make([]models.TaskTemplate, 0, len(incoming))
 	seen := make(map[string]struct{}, len(incoming))
 	for _, in := range incoming {
 		name := strings.TrimSpace(in.Name)
@@ -931,9 +931,9 @@ func normalizeTaskTemplates(raw, current json.RawMessage) (json.RawMessage, erro
 			return nil, fmt.Errorf("%w: task template name %q is used more than once", domain.ErrInvalidInput, name)
 		}
 		seen[key] = struct{}{}
-		template := taskTemplate{Name: name, Custom: customByName[key]}
+		template := models.TaskTemplate{Name: name, Custom: customByName[key]}
 		if in.Custom != nil {
-			template.Custom = templateFlag(*in.Custom)
+			template.Custom = models.TaskTemplateFlag(*in.Custom)
 		}
 		if in.Description != nil && strings.TrimSpace(*in.Description) != "" {
 			description := strings.TrimSpace(*in.Description)
@@ -1016,7 +1016,7 @@ func decodePrerequisites(raw json.RawMessage) ([]models.PrerequisiteTemplate, er
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var templates []taskTemplate
+	var templates []models.TaskTemplate
 	if err := json.Unmarshal(raw, &templates); err != nil {
 		return nil, err
 	}
@@ -1025,7 +1025,7 @@ func decodePrerequisites(raw json.RawMessage) ([]models.PrerequisiteTemplate, er
 		if strings.TrimSpace(t.Name) == "" {
 			continue
 		}
-		prerequisites = append(prerequisites, t.prerequisite())
+		prerequisites = append(prerequisites, prerequisiteFromTemplate(t))
 	}
 	return prerequisites, nil
 }

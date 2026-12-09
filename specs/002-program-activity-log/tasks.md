@@ -283,14 +283,14 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
 
 > Write these tests first, and confirm they fail before implementation
 
-- [ ] T028 [P] [US1] Unit test in `backend/internal/domain/models/audit_snapshot_test.go`:
+- [X] T028 [P] [US1] Unit test in `backend/internal/domain/models/audit_snapshot_test.go`:
   - program and term snapshots contain exactly the schema fields;
   - skills are sorted;
   - nullable fields serialize as null;
   - task templates keep only the five schema keys. A legacy string `custom` (`"true"`, `"false"`,
     `"undefined"`) becomes a boolean, so the same stored templates always produce the same
     snapshot.
-- [ ] T029 [P] [US1] Integration test in
+- [X] T029 [P] [US1] Integration test in
   `backend/internal/infrastructure/db/audit_program_integration_test.go`. Each program write path
   in contracts/audit-events.md produces exactly one event with the expected origin, action, actor
   and revision:
@@ -306,7 +306,7 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
     a sync records `reindex` and writes no `index_outbox` row;
   - a no-op update writes no mutation;
   - a failing update writes nothing.
-- [ ] T030 [P] [US1] Integration test in
+- [X] T030 [P] [US1] Integration test in
   `backend/internal/infrastructure/db/audit_term_integration_test.go`:
   - term create, update, close (`CloseWithBulkDecline`), reopen and soft delete (an `updated`
     with status `deleted`);
@@ -318,7 +318,7 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - `CloseEnded` attributed to `service:<AUDIT_SERVICE_ACTOR>`;
   - deleting a program with 2 terms produces 2 term `deleted` events and 1 program `deleted`
     event.
-- [ ] T031 [US1] Create the e2e test `backend/cmd/mentorship-api/e2e_audit_test.go`, with capture
+- [X] T031 [US1] Create the e2e test `backend/cmd/mentorship-api/e2e_audit_test.go`, with capture
   and mutation dispatch on and a fixture token file. Extend the harness in
   `backend/cmd/mentorship-api/e2e_harness_test.go` as needed. Check that:
   - a `PATCH` to a term's application end date publishes one version 2 message on
@@ -333,7 +333,7 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
 
 ### Implementation for User Story 1
 
-- [ ] T032 [P] [US1] Create `ProgramSnapshot` and `ProgramTermSnapshot`, with constructors from
+- [X] T032 [P] [US1] Create `ProgramSnapshot` and `ProgramTermSnapshot`, with constructors from
   `models.Program` and its skills and from `models.ProgramTerm`, in
   `backend/internal/domain/models/audit_snapshot.go`. The fields are:
   - `data-model.md` `mentorship_program.v1.name`, `mentorship_program.v1.slug`,
@@ -352,15 +352,15 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - `mentorship_program_term.v1.start_date_time`, `mentorship_program_term.v1.end_date_time`,
     `mentorship_program_term.v1.application_start_date`,
     `mentorship_program_term.v1.application_end_date`.
-- [ ] T033 [US1] Register closed validators for `mentorship_program.v1` and
+- [X] T033 [US1] Register closed validators for `mentorship_program.v1` and
   `mentorship_program_term.v1` in `backend/internal/infrastructure/audit/schemas.go`, mirroring the
   T032 fields with no extras allowed. Test in `backend/internal/infrastructure/audit/schemas_test.go`
   that a sample snapshot passes and an extra field fails
-- [ ] T034 [US1] Add `NewProgramTermIndexDocument` and `NewProgramTermIndexConfig` (contracts/
+- [X] T034 [US1] Add `NewProgramTermIndexDocument` and `NewProgramTermIndexConfig` (contracts/
   audit-events.md: term `data` and `indexing_config`) in
   `backend/internal/infrastructure/db/program_term_index.go`, with a unit test in
   `program_term_index_test.go`
-- [ ] T035 [US1] Capture program mutations in
+- [X] T035 [US1] Capture program mutations in
   `backend/internal/infrastructure/db/program_repository.go`:
   - `Gate` before each write;
   - `Create`, `createInTx`, `CreateEnrollment`, `Update` (scope before and after on a project
@@ -369,10 +369,10 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - `CreateEnrollment` also records one term `created` mutation for each term it inserts into
     `program_terms`, using the snapshot and index builders from T032 and T034 (FR-001);
   - `enqueueProgramIndexByID` and `SyncProjectMetadata` record `reindex`.
-- [ ] T036 [US1] Capture logo replace and clear as program mutations in
+- [X] T036 [US1] Capture logo replace and clear as program mutations in
   `backend/internal/infrastructure/db/file_repository.go` (`ReplaceProgramLogo`,
   `ClearProgramLogo`)
-- [ ] T037 [US1] Capture term mutations in
+- [X] T037 [US1] Capture term mutations in
   `backend/internal/infrastructure/db/program_term_repository.go`:
   - `Gate` before each write;
   - `Create`, `Update`, `Delete` (soft delete as `updated`), `CloseWithBulkDecline` and
@@ -380,11 +380,11 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - `replaceOpenTerms`, which `ProgramRepository.Update` calls directly for bulk term edits. It
     records one mutation per term it inserts (`created`), changes (`updated`) or soft-deletes
     (`updated` to status `deleted`), and none for a term it leaves unchanged.
-- [ ] T038 [US1] In `ProgramRepository.Delete` in
+- [X] T038 [US1] In `ProgramRepository.Delete` in
   `backend/internal/infrastructure/db/program_repository.go`, lock the descendants, snapshot every
   term, and record a `deleted` mutation for each term and for the program before the `DELETE`
   (research R9)
-- [ ] T039 [US1] In `backend/cmd/term-status/main.go` (and
+- [X] T039 [US1] In `backend/cmd/term-status/main.go` (and
   `backend/internal/service/term_status_service.go` if the context is built there):
   - set `ServiceActor(AUDIT_SERVICE_ACTOR)` in the context, using the shared loader from T017
     (capture itself is wired in T019);

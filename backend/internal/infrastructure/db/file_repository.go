@@ -44,6 +44,10 @@ func (r *FileRepository) ReplaceProgramLogo(ctx context.Context, rep domain.File
 	span.SetAttributes(attribute.String("db.program_id", rep.RowID))
 
 	return r.inTx(ctx, "replace program logo", func(tx pgx.Tx) error {
+		before, err := lockProgramForAudit(ctx, tx, r.audit, rep.RowID)
+		if err != nil {
+			return err
+		}
 		cmd, err := tx.Exec(ctx, `
 			UPDATE programs SET logo_url = $3
 			WHERE id = $1 AND logo_url IS NOT DISTINCT FROM $2 AND status <> $4`, rep.RowID, rep.Previous, rep.Next, models.ProgramStatusArchived)
@@ -56,7 +60,7 @@ func (r *FileRepository) ReplaceProgramLogo(ctx context.Context, rep domain.File
 		if err := settleReplacement(ctx, tx, domain.ObjectBucketLogos, rep); err != nil {
 			return err
 		}
-		return enqueueProgramIndexByID(ctx, tx, r.audit, rep.RowID)
+		return finishProgramUpdate(ctx, tx, r.audit, rep.RowID, before)
 	})
 }
 
@@ -97,6 +101,10 @@ func (r *FileRepository) ClearProgramLogo(ctx context.Context, programID, previo
 	span.SetAttributes(attribute.String("db.program_id", programID))
 
 	return r.inTx(ctx, "clear program logo", func(tx pgx.Tx) error {
+		before, err := lockProgramForAudit(ctx, tx, r.audit, programID)
+		if err != nil {
+			return err
+		}
 		cmd, err := tx.Exec(ctx, `
 			UPDATE programs SET logo_url = NULL
 			WHERE id = $1 AND logo_url = $2 AND status <> $3`, programID, previous, models.ProgramStatusArchived)
@@ -109,7 +117,7 @@ func (r *FileRepository) ClearProgramLogo(ctx context.Context, programID, previo
 		if err := queueObjectDeletions(ctx, tx, domain.ObjectBucketLogos, &previous); err != nil {
 			return err
 		}
-		return enqueueProgramIndexByID(ctx, tx, r.audit, programID)
+		return finishProgramUpdate(ctx, tx, r.audit, programID, before)
 	})
 }
 
