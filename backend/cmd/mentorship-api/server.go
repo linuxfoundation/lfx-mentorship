@@ -18,6 +18,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/handler"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/authservice"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/clients"
@@ -115,6 +116,13 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	programTermRepo := db.NewProgramTermRepository(pool)
 	programMemberRepo := db.NewProgramMemberRepository(pool)
 	applicationRepo := db.NewApplicationRepository(pool)
+	auditBuilder := audit.NewBuilder(audit.DefaultSchemas()...)
+	auditCapture := db.NewAuditCapture(cfg.Audit, auditBuilder)
+	userRepo.SetAuditCapture(auditCapture)
+	programRepo.SetAuditCapture(auditCapture)
+	programTermRepo.SetAuditCapture(auditCapture)
+	programMemberRepo.SetAuditCapture(auditCapture)
+	applicationRepo.SetAuditCapture(auditCapture)
 	taskRepo := db.NewTaskRepository(pool)
 	menteeRepo := db.NewMenteeRepository(pool)
 	mentorRepo := db.NewMentorRepository(pool)
@@ -189,7 +197,9 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	platformSummarySvc := service.NewPlatformSummaryService(platformSummaryRepo)
 	fundingStatsSvc := service.NewFundingStatsService(programRepo)
 	objectDeletions := db.NewObjectDeletionRepository(pool)
-	fileSvc := service.NewFileService(db.NewFileRepository(pool), objectDeletions, programRepo, programMemberRepo, taskSvc, taskSvc, logoBucket, attachments)
+	fileRepo := db.NewFileRepository(pool)
+	fileRepo.SetAuditCapture(auditCapture)
+	fileSvc := service.NewFileService(fileRepo, objectDeletions, programRepo, programMemberRepo, taskSvc, taskSvc, logoBucket, attachments)
 	if natsConn != nil {
 		fileSvc.SetAccessChecker(fga.NewAccessChecker(natsConn))
 	}
@@ -228,6 +238,13 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 		indexRelay := indexer.NewRelay(indexOutbox, js, cfg.FGA.RelayBatch, cfg.Indexer.ServiceToken)
 		indexRelay.SetLogger(logger)
 		go indexRelay.Run(relayCtx, cfg.FGA.RelayInterval)
+		if cfg.Audit.DispatchEnabled() {
+			auditOutbox := db.NewAuditOutboxRepository(pool)
+			auditOutbox.SetMaxAttempts(cfg.Audit.RelayMaxAttempts)
+			auditRelay := indexer.NewAuditRelay(auditOutbox, js, auditBuilder, cfg.Audit, cfg.FGA.RelayBatch)
+			auditRelay.SetLogger(logger)
+			go auditRelay.Run(relayCtx, cfg.Audit.RelayInterval)
+		}
 	}
 
 	// Handlers
@@ -455,6 +472,7 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	r.Route("/mentorship/v1", func(r chi.Router) {
 		r.Use(jwtAuth.GatewayMiddleware)
 		r.Use(handler.IndexMetadata)
+		r.Use(handler.AuditActor)
 		routes(r)
 	})
 

@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/db"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/projects"
 	"github.com/nats-io/nats.go"
@@ -42,6 +44,14 @@ func run(logger *slog.Logger) error {
 		return errors.New("FGA_NATS_URL is required to reach lfx-v2-project-service")
 	}
 	dryRun := os.Getenv("DRY_RUN") == "true"
+	auditSettings, err := audit.SettingsFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	// A project refresh is Mentorship's own projection update, recorded under its service actor.
+	if auditSettings.ServiceActor != "" {
+		ctx = domain.ContextWithAuditActor(ctx, auditSettings.ServiceActor)
+	}
 
 	pool, err := db.NewPool(ctx, db.PoolConfig{MaxConns: 2, MinConns: 1, ConnMaxLifetime: 5 * time.Minute})
 	if err != nil {
@@ -55,8 +65,10 @@ func run(logger *slog.Logger) error {
 	}
 	defer conn.Close()
 
+	programs := db.NewProgramRepository(pool)
+	programs.SetAuditCapture(db.NewAuditCapture(auditSettings, audit.NewBuilder(audit.DefaultSchemas()...)))
 	s := &syncer{
-		store:    db.NewProgramRepository(pool),
+		store:    programs,
 		projects: projects.NewClient(conn),
 		logger:   logger,
 		dryRun:   dryRun,

@@ -20,7 +20,13 @@ var fileTracer = otel.Tracer("files-db")
 
 // FileRepository implements domain.FileRepository against PostgreSQL.
 type FileRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *FileRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewFileRepository creates a new FileRepository.
@@ -30,6 +36,9 @@ func NewFileRepository(pool *pgxpool.Pool) *FileRepository {
 
 // ReplaceProgramLogo implements domain.FileRepository.
 func (r *FileRepository) ReplaceProgramLogo(ctx context.Context, rep domain.FileReplacement) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := fileTracer.Start(ctx, "db.files.ReplaceProgramLogo")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.program_id", rep.RowID))
@@ -47,7 +56,7 @@ func (r *FileRepository) ReplaceProgramLogo(ctx context.Context, rep domain.File
 		if err := settleReplacement(ctx, tx, domain.ObjectBucketLogos, rep); err != nil {
 			return err
 		}
-		return enqueueProgramIndexByID(ctx, tx, rep.RowID)
+		return enqueueProgramIndexByID(ctx, tx, r.audit, rep.RowID)
 	})
 }
 
@@ -80,6 +89,9 @@ func (r *FileRepository) ReplaceTaskFile(ctx context.Context, rep domain.FileRep
 
 // ClearProgramLogo implements domain.FileRepository.
 func (r *FileRepository) ClearProgramLogo(ctx context.Context, programID, previous string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := fileTracer.Start(ctx, "db.files.ClearProgramLogo")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.program_id", programID))
@@ -97,7 +109,7 @@ func (r *FileRepository) ClearProgramLogo(ctx context.Context, programID, previo
 		if err := queueObjectDeletions(ctx, tx, domain.ObjectBucketLogos, &previous); err != nil {
 			return err
 		}
-		return enqueueProgramIndexByID(ctx, tx, programID)
+		return enqueueProgramIndexByID(ctx, tx, r.audit, programID)
 	})
 }
 

@@ -33,7 +33,13 @@ const sqlUserDisplayName = `NULLIF(TRIM(COALESCE(NULLIF(TRIM(u.name), ''), CONCA
 
 // UserRepository implements domain.UserRepository against PostgreSQL.
 type UserRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *UserRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewUserRepository creates a new UserRepository.

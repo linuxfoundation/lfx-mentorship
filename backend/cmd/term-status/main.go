@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/db"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/service"
 )
@@ -32,6 +34,19 @@ func run(logger *slog.Logger) error {
 	defer stop()
 	start := time.Now()
 
+	auditSettings, err := audit.SettingsFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if auditSettings.WritesPaused {
+		logger.Info("term-status skipped: changes are paused for the activity log cutover")
+		return nil
+	}
+	// Closing an ended term is Mentorship's own change, recorded under its service actor.
+	if auditSettings.ServiceActor != "" {
+		ctx = domain.ContextWithAuditActor(ctx, auditSettings.ServiceActor)
+	}
+
 	pool, err := db.NewPool(ctx, db.PoolConfig{
 		MaxConns:        2,
 		MinConns:        1,
@@ -43,7 +58,9 @@ func run(logger *slog.Logger) error {
 	defer pool.Close()
 
 	logger.Info("term-status starting")
-	closed, err := service.NewTermStatusService(db.NewProgramTermRepository(pool), logger).CloseEndedTerms(ctx, start)
+	terms := db.NewProgramTermRepository(pool)
+	terms.SetAuditCapture(db.NewAuditCapture(auditSettings, audit.NewBuilder(audit.DefaultSchemas()...)))
+	closed, err := service.NewTermStatusService(terms, logger).CloseEndedTerms(ctx, start)
 	if err != nil {
 		return fmt.Errorf("closed %d term(s) before failing: %w", closed, err)
 	}

@@ -55,6 +55,7 @@ spec:
               {{- end }}
               {{- end }}
               env:
+                {{- include "lfx-v2-mentorship-service.auditEnv" (dict "root" . "dispatch" false) | nindent 16 }}
                 {{- with $env }}
                 {{- toYaml . | nindent 16 }}
                 {{- end }}

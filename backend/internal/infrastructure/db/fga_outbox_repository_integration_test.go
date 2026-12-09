@@ -41,7 +41,7 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	if err := pool.Ping(context.Background()); err != nil {
 		t.Fatalf("ping test database: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), "TRUNCATE tasks, applications, program_members, program_skills, program_terms, programs, users, fga_outbox, index_outbox RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := pool.Exec(context.Background(), "TRUNCATE tasks, applications, program_members, program_skills, program_terms, programs, users, fga_outbox, index_outbox, audit_outbox, audit_resource_revisions RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("reset integration tables: %v", err)
 	}
 	return pool
