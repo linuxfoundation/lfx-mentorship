@@ -32,12 +32,15 @@ func loadTermForAudit(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id 
 	return term, nil
 }
 
-// loadProgramTermsForAudit reads every term of a program, for a program deletion.
+// loadProgramTermsForAudit reads and locks every term of a program, in ID order, for a program
+// deletion or a bulk term edit. The caller holds the program lock, which is always taken first.
+// Holding the term locks until the diff is recorded keeps a concurrent edit of one of those terms
+// from showing up in the diff under the bulk editor's actor.
 func loadProgramTermsForAudit(ctx context.Context, tx pgx.Tx, capture *AuditCapture, programID string) ([]*models.ProgramTerm, error) {
 	if !capture.Enabled() {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT`+programTermCols+` FROM program_terms WHERE program_id = $1 ORDER BY id`, programID)
+	rows, err := tx.Query(ctx, `SELECT`+programTermCols+` FROM program_terms WHERE program_id = $1 ORDER BY id FOR UPDATE`, programID)
 	if err != nil {
 		return nil, fmt.Errorf("load terms of program %s for audit: %w", programID, err)
 	}

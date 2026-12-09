@@ -557,7 +557,8 @@ value as `before`.
   - a `--refresh` path for re-adoption after a rollback (research R13). For every row it advances
     `data-model.md` `audit_resource_revisions.revision` by one and appends a fresh `backfill`.
 - [ ] T058 [US3] Create the command `backend/cmd/audit-bootstrap/main.go` with `--dry-run`, a
-  normal run, `--refresh` and `--verify` (contracts/configuration.md "Commands"). Its output is
+  normal run, `--refresh` and `--verify` (contracts/configuration.md "Commands"). The dry run also
+  lists programs with no LF project, whose snapshot capture refuses (PR #512 review). Its output is
   counts only, with no personal data. `--verify` reports delivery. Indexer-side reconciliation is
   a separate rollout gate (T066, quickstart.md §3)
 - [ ] T059 [US3] Build the new binary in `backend/Dockerfile` and `backend/Makefile`. Add a

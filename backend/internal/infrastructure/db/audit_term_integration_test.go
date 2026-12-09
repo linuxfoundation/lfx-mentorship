@@ -7,8 +7,11 @@ package db
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
@@ -169,5 +172,37 @@ func TestAuditTermIntegration_ProgramDeleteRecordsEachTerm(t *testing.T) {
 	}
 	if len(programs) != 1 || programs[0].Action != "deleted" || programs[0].Before["name"] != "Fixture Program" {
 		t.Fatalf("program events = %+v; want 1 deletion with the before snapshot", programs)
+	}
+}
+
+func TestAuditTermIntegration_BulkEditLocksTheProgramsTerms(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := termIDsOfProgram(ctx, tx, liveCapture(), fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	// While the diff's before-state is held, an edit of one of the program's terms, even a closed
+	// one the bulk edit never touches, must wait instead of slipping into the diff.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `SET lock_timeout = '200ms'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec(ctx, `UPDATE program_terms SET name = 'Concurrent edit' WHERE id = $1`, fixture.ClosedTerm)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
+		t.Fatalf("concurrent term edit = %v; want a lock timeout while the bulk edit holds the terms", err)
+	}
+	if _, err := conn.Exec(ctx, `RESET lock_timeout`); err != nil {
+		t.Fatal(err)
 	}
 }

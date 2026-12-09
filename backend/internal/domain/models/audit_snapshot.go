@@ -13,7 +13,9 @@ import (
 )
 
 // ErrProgramWithoutProject means a program has no LF project, which the program snapshot schema
-// does not allow: every program belongs to a project.
+// does not allow. programs.lf_project_uid is nullable, but creating a program requires a project
+// and every prod program has one (checked 2026-12-07). The bootstrap dry run lists any program
+// without one, so the cutover finds them before capture can refuse their edits.
 var ErrProgramWithoutProject = errors.New("program has no LF project")
 
 // ProgramSnapshot is the closed mentorship_program.v1 snapshot

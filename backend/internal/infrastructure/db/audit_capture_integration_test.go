@@ -291,3 +291,22 @@ func TestAuditCaptureIntegration_PausedWritesAreRefused(t *testing.T) {
 		t.Fatalf("a paused write changed data: name=%q term=%q members=%d", programName, termStatus, memberCount)
 	}
 }
+
+func TestAuditCaptureIntegration_ReindexUsesThePinnedRevision(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	// A mutation moved the table to revision 5 after the refresh read revision 3 and its document.
+	if _, err := pool.Exec(context.Background(), `INSERT INTO audit_resource_revisions (resource_type, resource_uid, revision) VALUES ('mentorship_program', $1, 5)`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	change := programChange(fixture.ProgramID, audit.ActionUpdated, nil, nil)
+	change.Origin = domain.AuditOriginReindex
+	change.PinnedRevision = 3
+	if err := recordInTx(t, pool, captureCtx(), captureForTest(audit.Settings{CaptureEnabled: true}), change); err != nil {
+		t.Fatal(err)
+	}
+	got := outboxRows(t, pool)
+	if len(got) != 1 || got[0].Origin != "reindex" || got[0].Revision != 3 {
+		t.Fatalf("outbox = %+v; want a reindex at the pinned revision 3", got)
+	}
+}
