@@ -431,19 +431,8 @@ func (r *UserRepository) Update(ctx context.Context, id string, input models.Use
 		WHERE id = $1
 		RETURNING id, email, lfid, name, given_name, family_name, avatar_url, created_on, updated_on`
 
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin update user transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var previousLFID *string
-	if err := tx.QueryRow(ctx, `SELECT lfid FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previousLFID); errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrUserNotFound
-	} else if err != nil {
-		return nil, fmt.Errorf("lock user for update: %w", err)
-	}
 	var u models.User
-	err = tx.QueryRow(ctx, q,
+	err := r.pool.QueryRow(ctx, q,
 		id, input.Email, input.LFID, input.Name, input.GivenName, input.FamilyName, input.AvatarURL,
 	).Scan(&u.ID, &u.Email, &u.LFID, &u.Name, &u.GivenName, &u.FamilyName, &u.AvatarURL, &u.CreatedOn, &u.UpdatedOn)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -452,15 +441,6 @@ func (r *UserRepository) Update(ctx context.Context, id string, input models.Use
 	if err != nil {
 		span.RecordError(err)
 		return nil, fmt.Errorf("update user: %w", err)
-	}
-	// A member's LF username is copied into its search document: refresh them, adding no history.
-	if lfidChanged(previousLFID, u.LFID) {
-		if err := reindexMembersOfUser(ctx, tx, r.audit, id); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit update user transaction: %w", err)
 	}
 	return &u, nil
 }
@@ -480,12 +460,4 @@ func (r *UserRepository) Delete(ctx context.Context, id string) error {
 		return domain.ErrUserNotFound
 	}
 	return nil
-}
-
-// lfidChanged reports whether an update changed a user's LF username.
-func lfidChanged(before, after *string) bool {
-	if before == nil || after == nil {
-		return (before == nil) != (after == nil)
-	}
-	return *before != *after
 }

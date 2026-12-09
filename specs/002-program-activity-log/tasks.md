@@ -481,7 +481,9 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   `backend/internal/infrastructure/db/program_repository.go`
 - [X] T051 [US2] In `backend/internal/infrastructure/db/user_repository.go`, when an upsert
   changes a user's `lfid`, record a `reindex` for each of that user's memberships, since the
-  member username is copied data (FR-006)
+  member username is copied data (FR-006). Resolved in PR #513 review: no code path changes `lfid`.
+  `UserService.Update` rejects it and the sign-in upsert matches on it, so no refresh is wired. A raw
+  SQL fix of `lfid` is ruled out while capture is on (T061)
 - [X] T052 [US2] Extend the `ProgramRepository.Delete` cascade from T038 in
   `backend/internal/infrastructure/db/program_repository.go` to snapshot every member and record
   its `deleted` mutation before the `DELETE`

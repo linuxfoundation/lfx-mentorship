@@ -203,30 +203,3 @@ func TestAuditMemberIntegration_ProgramLifecycle(t *testing.T) {
 		t.Fatalf("members deleted with the program = %+v", members)
 	}
 }
-
-func TestAuditMemberIntegration_LFIDChangeIsAReindex(t *testing.T) {
-	pool := integrationPool(t)
-	fixture := seedIntegrationFixture(t, pool)
-	const memberID = "00000000-0000-0000-0000-000000000020"
-	if _, err := pool.Exec(context.Background(), `INSERT INTO audit_resource_revisions (resource_type, resource_uid, revision) VALUES ('mentorship_program_member', $1, 3)`, memberID); err != nil {
-		t.Fatal(err)
-	}
-	users := NewUserRepository(pool)
-	users.SetAuditCapture(liveCapture())
-	renamed := "fixture-user-renamed"
-	if _, err := users.Update(domain.ContextWithAuditActor(context.Background(), "service:lfx-mentorship"), fixture.UserID, models.UserUpdateInput{LFID: &renamed}); err != nil {
-		t.Fatal(err)
-	}
-	got := auditEvents(t, pool)
-	if len(got) != 1 || got[0].ObjectUID != memberID || got[0].Origin != "reindex" || got[0].Revision != 3 {
-		t.Fatalf("events = %+v; want one member reindex at revision 3", got)
-	}
-	name := "Only the name"
-	resetAuditOutbox(t, pool)
-	if _, err := users.Update(captureCtx(), fixture.UserID, models.UserUpdateInput{Name: &name}); err != nil {
-		t.Fatal(err)
-	}
-	if got := auditEvents(t, pool); len(got) != 0 {
-		t.Fatalf("an update that kept the LF username recorded %+v", got)
-	}
-}

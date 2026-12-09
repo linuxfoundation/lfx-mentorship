@@ -109,39 +109,3 @@ func recordMemberChange(ctx context.Context, tx pgx.Tx, capture *AuditCapture, a
 	}
 	return capture.Record(ctx, tx, change)
 }
-
-// reindexMembersOfUser refreshes the search documents of a user's memberships after their LF
-// username changed: copied data, so no history. It locks the memberships first, so each revision
-// Record reads matches the document read here.
-func reindexMembersOfUser(ctx context.Context, tx pgx.Tx, capture *AuditCapture, userID string) error {
-	if !capture.Enabled() {
-		return nil
-	}
-	rows, err := tx.Query(ctx, `SELECT `+programMemberCols+` FROM program_members WHERE user_id = $1 ORDER BY id FOR UPDATE`, userID)
-	if err != nil {
-		return fmt.Errorf("load memberships of user %s: %w", userID, err)
-	}
-	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*models.ProgramMember, error) { return scanProgramMember(row) })
-	if err != nil {
-		return fmt.Errorf("load memberships of user %s: %w", userID, err)
-	}
-	for _, member := range members {
-		state, err := memberState(ctx, tx, capture, member)
-		if err != nil {
-			return err
-		}
-		if err := capture.Record(ctx, tx, auditChange{
-			ObjectType:     domain.AuditObjectProgramMember,
-			ObjectUID:      member.ID,
-			ProgramUID:     member.ProgramID,
-			Origin:         domain.AuditOriginReindex,
-			Action:         audit.ActionUpdated,
-			Data:           NewProgramMemberIndexDocument(member, state.username),
-			IndexingConfig: NewProgramMemberIndexConfig(member),
-			ScopeAfter:     []string{programRef(member.ProgramID)},
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
-}

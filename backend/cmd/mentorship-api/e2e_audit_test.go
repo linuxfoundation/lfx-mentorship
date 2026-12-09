@@ -177,7 +177,8 @@ func TestE2EAuditPublishesMembershipChanges(t *testing.T) {
 	reset(t)
 	api := auditServer(t, audit.Settings{MutationDispatchEnabled: true})
 	admin := on(signIn(t, "audit-member-admin"), api)
-	p := createProgram(t, admin, "Audited Members Program")
+	// Members can only be added to a published program.
+	p := publishProgram(t, admin, "Audited Members Program")
 	mentor := on(signIn(t, "audit-invitee"), api)
 
 	var invited struct {
