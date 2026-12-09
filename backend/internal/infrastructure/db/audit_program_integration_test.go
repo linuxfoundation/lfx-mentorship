@@ -312,3 +312,62 @@ func TestAuditProgramIntegration_NoOpAndFailedUpdates(t *testing.T) {
 		t.Fatalf("a failed update recorded %+v", got)
 	}
 }
+
+func TestAuditProgramIntegration_RefreshIsCapturedOnceAcrossReplicas(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_resource_revisions (resource_type, resource_uid, revision) VALUES ('mentorship_program', $1, 1)`, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	var requested time.Time
+	if err := pool.QueryRow(ctx, `INSERT INTO audit_program_refreshes (program_uid) VALUES ($1) RETURNING requested_on`, fixture.ProgramID).Scan(&requested); err != nil {
+		t.Fatal(err)
+	}
+	// Two replicas read the same request; the second runs after the first has handled it.
+	first := NewAuditRefresher(pool, liveCapture(), "service:lfx-mentorship")
+	second := NewAuditRefresher(pool, liveCapture(), "service:lfx-mentorship")
+	stale := queuedRefresh{programID: fixture.ProgramID, requestedOn: requested}
+	actorCtx := domain.ContextWithAuditActor(ctx, "service:lfx-mentorship")
+	if err := first.refresh(actorCtx, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.refresh(actorCtx, stale); err != nil {
+		t.Fatal(err)
+	}
+	if got := auditEvents(t, pool); len(got) != 1 {
+		t.Fatalf("events = %+v; want one refresh, not one per replica", got)
+	}
+}
+
+func TestAuditProgramIntegration_FailingRefreshesDoNotStarveTheQueue(t *testing.T) {
+	pool := integrationPool(t)
+	fixture := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	const broken = "00000000-0000-0000-0000-0000000000f1"
+	if _, err := pool.Exec(ctx, `INSERT INTO programs (id, name, slug, status) VALUES ($1, 'No Project', 'no-project', 'published')`, broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_resource_revisions (resource_type, resource_uid, revision) VALUES ('mentorship_program', $1, 1), ('mentorship_program', $2, 1)`, broken, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	// The program with no project is queued first.
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_program_refreshes (program_uid, requested_on) VALUES ($1, NOW() - interval '1 minute'), ($2, NOW())`, broken, fixture.ProgramID); err != nil {
+		t.Fatal(err)
+	}
+	refresher := NewAuditRefresher(pool, liveCapture(), "service:lfx-mentorship")
+	refresher.batch = 1
+	for i := 0; i < 2; i++ {
+		if _, err := refresher.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := auditEvents(t, pool)
+	if len(got) != 1 || got[0].ObjectUID != fixture.ProgramID {
+		t.Fatalf("events = %+v; want the healthy program's refresh", got)
+	}
+	var queued int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_program_refreshes`).Scan(&queued); err != nil || queued != 0 {
+		t.Fatalf("queued = %d (%v); want the unrefreshable request dropped and the other handled", queued, err)
+	}
+}

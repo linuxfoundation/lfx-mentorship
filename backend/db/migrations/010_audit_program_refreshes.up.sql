@@ -13,10 +13,12 @@ SET LOCAL search_path TO mentorship, public;
 -- keeps a concurrent rename or graduation from leaving a stale count in search.
 -- One row per program: concurrent requests merge.
 --
--- Rollback plan (constitution Principle III): the down migration drops the
--- table at any time. A request still queued is lost, so that program's counters
--- stay stale in search until its next change; no history is affected. The
--- previous image ignores the table.
+-- Rollback plan (constitution Principle III): first roll the image back, or turn
+-- audit capture off, so nothing writes to this table any more: with capture on,
+-- counter-changing writes queue requests here and would fail without it. Then
+-- the down migration drops the table. A request still queued is lost, so that
+-- program's counters stay stale in search until its next change; no history is
+-- affected. The previous image ignores the table.
 CREATE TABLE IF NOT EXISTS audit_program_refreshes (
   program_uid  UUID        PRIMARY KEY,
   requested_on TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()

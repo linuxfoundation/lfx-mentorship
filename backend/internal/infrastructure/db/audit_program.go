@@ -110,10 +110,27 @@ func finishProgramUpdate(ctx context.Context, tx pgx.Tx, capture *AuditCapture, 
 // caller holds the program row lock (AuditRefresher), so the revision Record reads and the document
 // read here describe the same committed state.
 func reindexProgram(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id string) error {
-	state, err := loadProgramAuditState(ctx, tx, capture, id)
-	if err != nil || state == nil {
+	if !capture.Enabled() {
+		return nil
+	}
+	// A refresh carries no snapshot, so only the program and its document are read.
+	program, err := scanProgram(tx.QueryRow(ctx, `SELECT`+programSelectCols+programsWithFundingFrom+` WHERE programs.id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load program %s for refresh: %w", id, err)
+	}
+	scope := programScope(program)
+	if len(scope) == 0 {
+		// An indexed event needs the program's project scope. The bootstrap dry run lists these.
+		return fmt.Errorf("refresh program %s: %w", id, models.ErrProgramWithoutProject)
+	}
+	document, err := programIndexDocument(ctx, tx, program)
+	if err != nil {
 		return err
 	}
+	state := &programAuditState{program: program, document: document}
 	return capture.Record(ctx, tx, auditChange{
 		ObjectType:     domain.AuditObjectProgram,
 		ObjectUID:      id,

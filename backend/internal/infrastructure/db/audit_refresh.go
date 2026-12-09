@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 )
 
 var auditProgramsRefreshed = expvar.NewInt("audit_programs_refreshed")
@@ -76,13 +77,22 @@ func (r *AuditRefresher) RunOnce(ctx context.Context) (int, error) {
 	var firstErr error
 	for _, q := range queued {
 		if err := r.refresh(ctx, q); err != nil {
-			r.logger.ErrorContext(ctx, "program refresh failed; it stays queued", "program_id", q.programID, "error", err.Error())
+			r.logger.ErrorContext(ctx, "program refresh failed; it is retried after the rest of the queue", "program_id", q.programID, "error", err.Error())
+			r.requeueLast(ctx, q)
 			if firstErr == nil {
 				firstErr = err
 			}
 		}
 	}
 	return len(queued), firstErr
+}
+
+// requeueLast moves a failed request behind the rest of the queue, so a request that keeps failing
+// cannot starve the others.
+func (r *AuditRefresher) requeueLast(ctx context.Context, q queuedRefresh) {
+	if _, err := r.pool.Exec(ctx, `UPDATE audit_program_refreshes SET requested_on = clock_timestamp() WHERE program_uid = $1 AND requested_on <= $2`, q.programID, q.requestedOn); err != nil {
+		r.logger.ErrorContext(ctx, "requeue failed program refresh", "program_id", q.programID, "error", err.Error())
+	}
 }
 
 func (r *AuditRefresher) refresh(ctx context.Context, q queuedRefresh) error {
@@ -92,20 +102,33 @@ func (r *AuditRefresher) refresh(ctx context.Context, q queuedRefresh) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// The program first, as every program write takes it, then the request.
+	programExists := true
 	err = tx.QueryRow(ctx, `SELECT id FROM programs WHERE id = $1 FOR UPDATE`, q.programID).Scan(new(string))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// Deleted since: its deletion event is the last word.
+		programExists = false // deleted since: its deletion event is the last word
 	case err != nil:
 		return fmt.Errorf("lock program %s for refresh: %w", q.programID, err)
-	default:
+	}
+	// Claim the request under the program lock. Every API replica runs a refresher; one that
+	// finds the request already cleared by another replica captures nothing. A request queued
+	// after this one was read stays for the next round.
+	cleared, err := tx.Exec(ctx, `DELETE FROM audit_program_refreshes WHERE program_uid = $1 AND requested_on <= $2`, q.programID, q.requestedOn)
+	if err != nil {
+		return fmt.Errorf("clear program %s refresh: %w", q.programID, err)
+	}
+	if cleared.RowsAffected() == 0 {
+		return nil
+	}
+	if programExists {
 		if err := reindexProgram(ctx, tx, r.capture, q.programID); err != nil {
+			if errors.Is(err, models.ErrProgramWithoutProject) {
+				// Can never succeed: drop the request instead of retrying it forever.
+				r.logger.WarnContext(ctx, "program has no LF project; its refresh is dropped", "program_id", q.programID)
+				return tx.Commit(ctx)
+			}
 			return err
 		}
-	}
-	// A request queued after this one was read stays for the next round.
-	if _, err := tx.Exec(ctx, `DELETE FROM audit_program_refreshes WHERE program_uid = $1 AND requested_on <= $2`, q.programID, q.requestedOn); err != nil {
-		return fmt.Errorf("clear program %s refresh: %w", q.programID, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
