@@ -89,6 +89,9 @@ func (s *UserService) Bootstrap(ctx context.Context, lfid string, input models.U
 		span.RecordError(err)
 		return nil, fmt.Errorf("bootstrap user: %w", err)
 	}
+	if user.LFID != nil && *user.LFID != lfid {
+		slog.WarnContext(ctx, "stored LF username differs in letter case from the sign-in and was kept: the user has access grants under it", "user_id", user.ID)
+	}
 	return user, nil
 }
 

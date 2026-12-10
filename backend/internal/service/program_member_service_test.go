@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
@@ -43,10 +44,14 @@ type stubLFIDUsers struct {
 	emails map[string]string
 }
 
+// GetByLFID matches ignoring letter case and returns the stored spelling, as the repository does.
 func (s *stubLFIDUsers) GetByLFID(_ context.Context, lfid string) (*models.User, error) {
-	if id, ok := s.ids[lfid]; ok {
-		u := &models.User{ID: id, LFID: &lfid}
-		if e, ok := s.emails[lfid]; ok {
+	for stored, id := range s.ids {
+		if !strings.EqualFold(stored, lfid) {
+			continue
+		}
+		u := &models.User{ID: id, LFID: &stored}
+		if e, ok := s.emails[stored]; ok {
 			u.Email = &e
 		}
 		return u, nil

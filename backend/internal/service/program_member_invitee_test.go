@@ -147,6 +147,7 @@ func TestProgramMemberService_Create_ExistingUserKeepsStoredEmail(t *testing.T) 
 		wantCalls int32
 	}{
 		"by lfid, auth-service down": {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
+		"by lfid in another case":    {input: models.ProgramMemberCreateInput{LFID: "Mentor-LFID"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
 		"by email, address changed":  {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, dir: &stubDirectory{usernames: map[string]string{"mentor@example.org": "mentor-lfid"}, emails: map[string]string{"mentor-lfid": "new@example.org"}}, wantCalls: 1},
 		"legacy lfid":                {input: models.ProgramMemberCreateInput{LFID: "legacy+user"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
 		"no directory":               {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, dir: &stubDirectory{}, noDir: true},
@@ -171,10 +172,12 @@ func TestProgramMemberService_Create_ExistingUserWithoutEmailGetsPrimaryEmail(t 
 		input  models.ProgramMemberCreateInput
 		stored map[string]string
 	}{
-		"missing, by lfid":  {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{}},
-		"missing, by email": {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{}},
-		"blank, by lfid":    {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{"mentor-lfid": "  "}},
-		"blank, by email":   {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{"mentor-lfid": ""}},
+		"missing, by lfid": {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{}},
+		// auth-service is asked for, and the upsert keeps, the stored spelling.
+		"missing, by lfid in another case": {input: models.ProgramMemberCreateInput{LFID: "MENTOR-LFID"}, stored: map[string]string{}},
+		"missing, by email":                {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{}},
+		"blank, by lfid":                   {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{"mentor-lfid": "  "}},
+		"blank, by email":                  {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{"mentor-lfid": ""}},
 	} {
 		tc.input.MemberType = models.MemberTypeMentor
 		var captured models.ProgramMemberCreateInput
@@ -188,6 +191,33 @@ func TestProgramMemberService_Create_ExistingUserWithoutEmailGetsPrimaryEmail(t 
 		}
 		if users.upserted == nil || *users.upserted.LFID != "mentor-lfid" || *users.upserted.Email != "mentor@example.org" || users.upserted.Name != nil {
 			t.Errorf("%s: upserted = %+v; want only the primary email stored", name, users.upserted)
+		}
+	}
+}
+
+// A legacy row may store a spelling the LF account does not have: auth-service, which matches
+// case-sensitively, misses the stored spelling and is asked again for the requested one. The
+// stored spelling is kept.
+func TestProgramMemberService_Create_ExistingUserStoredInAnotherCase(t *testing.T) {
+	for name, input := range map[string]models.ProgramMemberCreateInput{
+		"by lfid":  {LFID: "Mentor-LFID"},
+		"by email": {Email: ptr("mentor@example.org")},
+	} {
+		input.MemberType = models.MemberTypeMentor
+		var captured models.ProgramMemberCreateInput
+		users := &stubInviteeUsers{}
+		dir := &stubDirectory{
+			usernames: map[string]string{"mentor@example.org": "Mentor-LFID"},
+			emails:    map[string]string{"Mentor-LFID": "mentor@example.org"},
+		}
+		svc := newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{})
+		users.emails = map[string]string{}
+		if _, err := createAsAdmin(svc, input); err != nil || captured.UserID != "mentor-1" {
+			t.Errorf("%s: err = %v, user_id = %q; want existing mentor-1", name, err, captured.UserID)
+			continue
+		}
+		if users.upserted == nil || *users.upserted.LFID != "mentor-lfid" || users.upserted.Email == nil || *users.upserted.Email != "mentor@example.org" {
+			t.Errorf("%s: upserted = %+v; want the stored spelling with the account's primary email", name, users.upserted)
 		}
 	}
 }

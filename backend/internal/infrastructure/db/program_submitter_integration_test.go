@@ -40,6 +40,14 @@ func TestProgramRepositoryIntegration_GetSubmitter(t *testing.T) {
 		t.Errorf("blank name = %+v, %v; want the given and family names and no email", got, err)
 	}
 
+	// Sign-in can change the case of the stored LFID; the program keeps the spelling it was submitted under.
+	recased := s.program("recased", "Recased Submitter", "pending")
+	s.exec(`INSERT INTO users (id, lfid, name) VALUES ($1, 'Submitter-Recased', 'Grace Hopper')`, s.id("recased-user"))
+	s.exec(`UPDATE programs SET lfid = 'submitter-recased' WHERE id = $1`, recased)
+	if got, err := repo.GetSubmitter(ctx, recased); err != nil || got.LFID != "submitter-recased" || got.Name == nil || *got.Name != "Grace Hopper" {
+		t.Errorf("recased LFID = %+v, %v; want the program's LFID and the user's name", got, err)
+	}
+
 	orphan := s.program("orphan", "No User Row", "pending")
 	s.exec(`UPDATE programs SET lfid = 'submitter-without-row' WHERE id = $1`, orphan)
 	if got, err := repo.GetSubmitter(ctx, orphan); err != nil || got.LFID != "submitter-without-row" || got.Name != nil || got.Email != nil {

@@ -527,7 +527,8 @@ func (r *ProgramRepository) GetManagementSummary(ctx context.Context, programID 
 	return &summary, nil
 }
 
-// GetSubmitter returns the user whose LFID the program stores as its submitter.
+// GetSubmitter returns the user whose LFID the program stores as its submitter, matched
+// ignoring letter case: sign-in can change the case of a user's stored LFID.
 // The name falls back to the given and family names when `users.name` is blank.
 // A submitter with no users row comes back with the LFID alone.
 func (r *ProgramRepository) GetSubmitter(ctx context.Context, programID string) (*models.ProgramSubmitter, error) {
@@ -541,7 +542,7 @@ func (r *ProgramRepository) GetSubmitter(ctx context.Context, programID string) 
 			NULLIF(TRIM(u.email), ''),
 			NULLIF(TRIM(u.avatar_url), '')
 		FROM programs p
-		LEFT JOIN users u ON u.lfid = p.lfid
+		LEFT JOIN users u ON lower(u.lfid) = lower(p.lfid)
 		WHERE p.id = $1`
 	var lfid *string
 	var submitter models.ProgramSubmitter

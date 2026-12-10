@@ -71,14 +71,15 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (*models.User, 
 	return &u, nil
 }
 
-// GetByLFID returns the local user mapped to a Heimdall principal.
+// GetByLFID returns the local user mapped to a Heimdall principal. LF usernames are matched
+// ignoring letter case, as users_lfid_lower_key keeps them unique.
 func (r *UserRepository) GetByLFID(ctx context.Context, lfid string) (*models.User, error) {
 	ctx, span := userTracer.Start(ctx, "db.users.GetByLFID")
 	defer span.End()
 	var u models.User
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, email, lfid, name, given_name, family_name, avatar_url, created_on, updated_on
-		FROM users WHERE lfid = $1`, lfid).Scan(
+		FROM users WHERE lower(lfid) = lower($1)`, lfid).Scan(
 		&u.ID, &u.Email, &u.LFID, &u.Name, &u.GivenName, &u.FamilyName, &u.AvatarURL, &u.CreatedOn, &u.UpdatedOn,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -92,27 +93,31 @@ func (r *UserRepository) GetByLFID(ctx context.Context, lfid string) (*models.Us
 
 // UpsertByLFID atomically creates or refreshes the local user for a gateway principal.
 func (r *UserRepository) UpsertByLFID(ctx context.Context, input models.UserCreateInput) (*models.User, error) {
-	return r.upsertByLFID(ctx, input, emailWrite{})
+	return r.upsertByLFID(ctx, input, emailWrite{}, false)
 }
 
 // BootstrapByLFID is UpsertByLFID for the caller's own sign-in, whose email is the verified token
 // claim: any other row still holding that address, another LF account's or an imported row
-// without an LFID, is stale and gives it up. Without a claim the stored email is kept.
+// without an LFID, is stale and gives it up. Without a claim the stored email is kept. The LFID is
+// the caller's own, so its spelling replaces the stored one unless the user has access grants.
 func (r *UserRepository) BootstrapByLFID(ctx context.Context, input models.UserCreateInput) (*models.User, error) {
-	return r.upsertByLFID(ctx, input, emailWrite{release: true})
+	return r.upsertByLFID(ctx, input, emailWrite{release: true}, true)
 }
 
 // UpsertByLFIDIfUnchanged is UpsertByLFID for an email looked up outside the transaction: it
 // replaces the stored email only while the row is as it was read before the lookup. updatedOn is
 // the row's updated_on then, nil for no row. The updated_on trigger changes it on every write, so
 // an email another sign-in stored meanwhile is kept even when it is the address already stored.
+// It serves the caller's own sign-in too, so the LFID's spelling replaces the stored one unless
+// the user has access grants.
 func (r *UserRepository) UpsertByLFIDIfUnchanged(ctx context.Context, input models.UserCreateInput, updatedOn *time.Time) (*models.User, error) {
-	return r.upsertByLFID(ctx, input, emailWrite{guarded: true, updatedOn: updatedOn})
+	return r.upsertByLFID(ctx, input, emailWrite{guarded: true, updatedOn: updatedOn}, true)
 }
 
-// lockUserLFID serialises upserts of one LFID. Two first sign-ins would otherwise both find no
-// row and both insert, and the second fails on users_email_key before the lfid arbiter applies.
-const lockUserLFID = `SELECT pg_advisory_xact_lock(hashtext('users_lfid'), hashtext($1))`
+// lockUserLFID serialises upserts of one LFID, in any letter case. Two first sign-ins would
+// otherwise both find no row and both insert, and the second fails on users_email_key before the
+// lfid arbiter applies.
+const lockUserLFID = `SELECT pg_advisory_xact_lock(hashtext('users_lfid'), hashtext(lower($1)))`
 
 // lockUserEmail serialises writes of one address. The row locks cover only a row that already
 // holds it: a write storing the address for the first time could otherwise commit between a
@@ -129,8 +134,12 @@ type emailWrite struct {
 }
 
 // upsertByLFID writes input values over stored ones, keeping a stored value where
-// input has none.
-func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCreateInput, email emailWrite) (*models.User, error) {
+// input has none. It matches the LFID ignoring letter case. signIn says the LFID is the
+// caller's verified username, whose spelling replaces the stored one: the API resolves each
+// request's principal to the stored spelling, and FGA tuples are written under it. Otherwise
+// the stored spelling is kept, and also on sign-in while the user holds anything an FGA tuple
+// names them in, since renaming would leave those tuples under the old spelling.
+func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCreateInput, email emailWrite, signIn bool) (*models.User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin upsert user transaction: %w", err)
@@ -143,18 +152,20 @@ func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCrea
 		if _, err := tx.Exec(ctx, lockUserEmail, *input.Email); err != nil {
 			return nil, fmt.Errorf("lock user email: %w", err)
 		}
-		// Lock the caller's row and the one holding the address in ID order first, whether or not
-		// the address is released: two accounts writing each other's address would otherwise each
-		// lock their own row, then deadlock on the other's.
-		if _, err := tx.Exec(ctx, `
-			SELECT id FROM users WHERE lfid = $2 OR email = $1 ORDER BY id FOR UPDATE`, *input.Email, input.LFID); err != nil {
-			return nil, fmt.Errorf("lock users for email write: %w", err)
-		}
+	}
+	// Lock the caller's row, and any row holding the address, in ID order before the upsert,
+	// whether or not the address is released: two accounts writing each other's address would
+	// otherwise each lock their own row, then deadlock on the other's. The lock also waits out a
+	// grant being written for the caller, which the upsert's grant check, reading a snapshot from
+	// after this statement, then sees.
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM users WHERE lower(lfid) = lower($2) OR email = $1 ORDER BY id FOR UPDATE`, input.Email, input.LFID); err != nil {
+		return nil, fmt.Errorf("lock users for upsert: %w", err)
 	}
 	if email.release && input.Email != nil {
 		if _, err := tx.Exec(ctx, `
 			UPDATE users SET email = NULL
-			WHERE email = $1 AND lfid IS DISTINCT FROM $2`, *input.Email, input.LFID); err != nil {
+			WHERE email = $1 AND lower(lfid) IS DISTINCT FROM lower($2)`, *input.Email, input.LFID); err != nil {
 			return nil, fmt.Errorf("release stale user email: %w", err)
 		}
 	}
@@ -162,7 +173,13 @@ func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCrea
 	err = tx.QueryRow(ctx, `
 		INSERT INTO users (id, email, lfid, name, given_name, family_name, avatar_url)
 		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
-		ON CONFLICT (lfid) DO UPDATE SET
+		ON CONFLICT ((lower(lfid))) DO UPDATE SET
+			lfid = CASE WHEN $9::bool
+					AND NOT EXISTS (SELECT 1 FROM program_members WHERE user_id = users.id)
+					AND NOT EXISTS (SELECT 1 FROM applications WHERE user_id = users.id)
+					AND NOT EXISTS (SELECT 1 FROM tasks WHERE assignee_id = users.id)
+					AND NOT EXISTS (SELECT 1 FROM mentorship_approver_team_members WHERE user_id = users.id)
+				THEN $2::text ELSE users.lfid END,
 			email = CASE WHEN $7::bool AND users.updated_on IS DISTINCT FROM $8::timestamptz THEN users.email
 				ELSE COALESCE($1::text, users.email) END,
 			name = COALESCE($3::text, users.name),
@@ -171,7 +188,7 @@ func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCrea
 			avatar_url = COALESCE($6::text, users.avatar_url), updated_on = NOW()
 		RETURNING id, email, lfid, name, given_name, family_name, avatar_url, created_on, updated_on`,
 		input.Email, input.LFID, input.Name, input.GivenName, input.FamilyName, input.AvatarURL,
-		email.guarded, email.updatedOn,
+		email.guarded, email.updatedOn, signIn,
 	).Scan(&u.ID, &u.Email, &u.LFID, &u.Name, &u.GivenName, &u.FamilyName, &u.AvatarURL, &u.CreatedOn, &u.UpdatedOn)
 	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == usersEmailKey {
 		return nil, domain.ErrEmailInUse

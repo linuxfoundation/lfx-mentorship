@@ -383,11 +383,17 @@ func (s *ProgramMemberService) userByEmail(ctx context.Context, email string) (*
 
 // userByLFID returns the Mentorship user for an LF account, creating it from the
 // account directory when the person has never signed in; sign-in upserts the same row.
-// Auth-service matches lfid case-sensitively, so a found account has the stored casing.
+// The lookup ignores letter case; auth-service does not, so it is asked for a found user's
+// stored spelling, then for the requested one if that differs: a legacy row may store a
+// spelling the account does not have. The stored spelling is kept either way.
 func (s *ProgramMemberService) userByLFID(ctx context.Context, lfid string) (*models.User, error) {
+	requested := lfid
 	user, err := s.users.GetByLFID(ctx, lfid)
 	if err != nil && !errors.Is(err, domain.ErrUserNotFound) {
 		return nil, fmt.Errorf("resolve lfid: %w", err)
+	}
+	if user != nil && user.LFID != nil {
+		lfid = *user.LFID
 	}
 	// An existing user's stored email is never overwritten; auth-service only fills a missing one.
 	if user != nil && ((user.Email != nil && strings.TrimSpace(*user.Email) != "") || s.directory == nil || !isLFID(lfid)) {
@@ -405,6 +411,9 @@ func (s *ProgramMemberService) userByLFID(ctx context.Context, lfid string) (*mo
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		email, err := s.directory.PrimaryEmail(gctx, lfid)
+		if errors.Is(err, domain.ErrAccountNotFound) && requested != lfid {
+			email, err = s.directory.PrimaryEmail(gctx, requested)
+		}
 		input.Email = &email
 		return err
 	})
