@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 )
@@ -61,7 +63,8 @@ func TestUserRepository_BootstrapByLFID_ReleasesEmailFromImportedRow(t *testing.
 // Several first sign-ins for one LFID arrive together (Self Serve sends two PUT /v1/me on a third
 // of first visits). All find no row; without serialisation the later inserts fail on
 // users_email_key before the lfid arbiter applies. Without the per-LFID lock this fails in more
-// than half of the iterations.
+// than half of the iterations. Half the callers spell the LFID in capitals, which the lock and the
+// arbiter must treat as the same LFID.
 func TestUserRepository_BootstrapByLFID_ConcurrentFirstSignIns(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()
@@ -75,7 +78,11 @@ func TestUserRepository_BootstrapByLFID_ConcurrentFirstSignIns(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, err := repo.BootstrapByLFID(ctx, models.UserCreateInput{LFID: &lfid, Email: &email})
+				spelling := lfid
+				if c%2 == 1 {
+					spelling = strings.ToUpper(lfid)
+				}
+				_, err := repo.BootstrapByLFID(ctx, models.UserCreateInput{LFID: &spelling, Email: &email})
 				errs <- err
 			}()
 		}
@@ -87,12 +94,72 @@ func TestUserRepository_BootstrapByLFID_ConcurrentFirstSignIns(t *testing.T) {
 			}
 		}
 		var rows int
-		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE lfid = $1 OR email = $2`, lfid, email).Scan(&rows); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE lower(lfid) = $1 OR email = $2`, lfid, email).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		if rows != 1 {
 			t.Fatalf("iteration %d: rows for the LFID or email = %d; want 1", i, rows)
 		}
+	}
+}
+
+// An LFID in another letter case is the same user (#499): the lookup finds the stored row, and the
+// upserts write to it without taking its email away as another account's. An invite keeps the
+// stored spelling; a sign-in, whose LFID is the verified username, stores its own.
+func TestUserRepository_LFIDIgnoresLetterCase(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	repo := NewUserRepository(pool)
+	stored, email := "JaneDoe", "jane.case@example.org"
+	created, err := repo.BootstrapByLFID(ctx, models.UserCreateInput{LFID: &stored, Email: &email})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := repo.GetByLFID(ctx, "janedoe")
+	if err != nil || found.ID != created.ID {
+		t.Fatalf("GetByLFID(janedoe) = %+v, %v; want the JaneDoe row %s", found, err, created.ID)
+	}
+	name, lower, upper := "Jane Doe", "janedoe", "JANEDOE"
+	for _, tc := range []struct {
+		label    string
+		write    func() (*models.User, error)
+		wantLFID string
+	}{
+		{"invite keeps the stored spelling", func() (*models.User, error) {
+			return repo.UpsertByLFID(ctx, models.UserCreateInput{LFID: &upper, Name: &name})
+		}, stored},
+		{"bootstrap stores the sign-in's spelling", func() (*models.User, error) {
+			return repo.BootstrapByLFID(ctx, models.UserCreateInput{LFID: &lower, Email: &email})
+		}, lower},
+		// Sign-in with a directory email: read the row in one case, write it in another.
+		{"if unchanged stores the sign-in's spelling", func() (*models.User, error) {
+			read, err := repo.GetByLFID(ctx, upper)
+			if err != nil {
+				return nil, err
+			}
+			return repo.UpsertByLFIDIfUnchanged(ctx, models.UserCreateInput{LFID: &stored, Email: &email}, &read.UpdatedOn)
+		}, stored},
+	} {
+		u, err := tc.write()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.label, err)
+		}
+		if u.ID != created.ID || u.LFID == nil || *u.LFID != tc.wantLFID || u.Email == nil || *u.Email != email {
+			t.Errorf("%s: user = %+v; want row %s with lfid %q and email %q", tc.label, u, created.ID, tc.wantLFID, email)
+		}
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE lower(lfid) = 'janedoe'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("rows for janedoe in any case = %d; want 1", rows)
+	}
+
+	_, err = pool.Exec(ctx, `INSERT INTO users (id, lfid) VALUES (gen_random_uuid(), 'JANEDOE')`)
+	if pgErr := (*pgconn.PgError)(nil); !errors.As(err, &pgErr) || pgErr.ConstraintName != "users_lfid_lower_key" {
+		t.Fatalf("insert JANEDOE: err = %v; want a users_lfid_lower_key violation", err)
 	}
 }
 

@@ -13,6 +13,9 @@ import (
 // UserRepository defines persistence operations for users.
 type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*models.User, error)
+	// GetByLFID and the upserts match an LFID ignoring letter case. UpsertByLFID keeps the stored
+	// spelling; the sign-in upserts, BootstrapByLFID and UpsertByLFIDIfUnchanged, replace it with
+	// the caller's verified one.
 	GetByLFID(ctx context.Context, lfid string) (*models.User, error)
 	List(ctx context.Context, filter models.UserFilter) ([]*models.User, *models.PaginationMeta, error)
 	Create(ctx context.Context, input models.UserCreateInput) (*models.User, error)

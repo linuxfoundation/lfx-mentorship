@@ -147,6 +147,7 @@ func TestProgramMemberService_Create_ExistingUserKeepsStoredEmail(t *testing.T) 
 		wantCalls int32
 	}{
 		"by lfid, auth-service down": {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
+		"by lfid in another case":    {input: models.ProgramMemberCreateInput{LFID: "Mentor-LFID"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
 		"by email, address changed":  {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, dir: &stubDirectory{usernames: map[string]string{"mentor@example.org": "mentor-lfid"}, emails: map[string]string{"mentor-lfid": "new@example.org"}}, wantCalls: 1},
 		"legacy lfid":                {input: models.ProgramMemberCreateInput{LFID: "legacy+user"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
 		"no directory":               {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, dir: &stubDirectory{}, noDir: true},
@@ -171,10 +172,12 @@ func TestProgramMemberService_Create_ExistingUserWithoutEmailGetsPrimaryEmail(t 
 		input  models.ProgramMemberCreateInput
 		stored map[string]string
 	}{
-		"missing, by lfid":  {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{}},
-		"missing, by email": {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{}},
-		"blank, by lfid":    {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{"mentor-lfid": "  "}},
-		"blank, by email":   {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{"mentor-lfid": ""}},
+		"missing, by lfid": {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{}},
+		// auth-service is asked for, and the upsert keeps, the stored spelling.
+		"missing, by lfid in another case": {input: models.ProgramMemberCreateInput{LFID: "MENTOR-LFID"}, stored: map[string]string{}},
+		"missing, by email":                {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{}},
+		"blank, by lfid":                   {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{"mentor-lfid": "  "}},
+		"blank, by email":                  {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{"mentor-lfid": ""}},
 	} {
 		tc.input.MemberType = models.MemberTypeMentor
 		var captured models.ProgramMemberCreateInput
