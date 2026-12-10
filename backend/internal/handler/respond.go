@@ -83,6 +83,8 @@ func mapError(err error) (int, string) {
 		return http.StatusUnauthorized, "unauthorized"
 	case errors.Is(err, domain.ErrForbidden):
 		return http.StatusForbidden, "forbidden"
+	case errors.Is(err, domain.ErrTooManyRequests):
+		return http.StatusTooManyRequests, err.Error()
 	}
 	for _, r := range rejections {
 		if errors.Is(err, r.sentinel) {

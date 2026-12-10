@@ -31,6 +31,8 @@ var (
 	ErrConflict            = errors.New("resource conflict")
 	ErrEmailInUse          = errors.New("email already belongs to another user")
 	ErrUpstreamUnavailable = errors.New("upstream service unavailable")
+	// ErrTooManyRequests rejects a repeat of an action that is limited to once per cooldown.
+	ErrTooManyRequests = errors.New("too many requests")
 	// ErrWritesPaused rejects a change to a program, term or member while AUDIT_WRITES_PAUSED is
 	// on during the activity log cutover.
 	ErrWritesPaused = errors.New("changes are paused for maintenance")

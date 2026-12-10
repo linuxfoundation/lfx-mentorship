@@ -255,6 +255,7 @@ func TestApplicationHandler_SendCompletionLetter_Errors(t *testing.T) {
 		"no principal":          {want: http.StatusUnauthorized},
 		"not the caller's":      {principal: true, err: domain.ErrApplicationNotFound, want: http.StatusNotFound},
 		"not graduated":         {principal: true, err: domain.ErrInvalidStateTransition, want: http.StatusConflict},
+		"sent too recently":     {principal: true, err: domain.ErrTooManyRequests, want: http.StatusTooManyRequests},
 		"email service failure": {principal: true, err: domain.ErrUpstreamUnavailable, want: http.StatusServiceUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {

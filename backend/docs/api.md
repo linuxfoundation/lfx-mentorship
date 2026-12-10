@@ -2120,6 +2120,9 @@ a `closed` or `deleted` term gets the letter too. The application does not
 change, and nothing else is sent. The call returns once the email service has
 taken the letter; the copy for the staff copy inbox goes in the background.
 
+The letter is sent at most once every 10 minutes per application, across all
+replicas. A send that fails does not count, so the caller can retry at once.
+
 **Response** `204`
 
 **Errors**
@@ -2129,6 +2132,7 @@ taken the letter; the copy for the staff copy inbox goes in the background.
 | `401` | No signed-in user |
 | `404` | No mentee application with this ID belongs to the caller. Applications owned by other users return `404`, not `403`, so IDs cannot be probed. |
 | `409` | The application is not `graduated` |
+| `429` | The letter was already sent for this application in the last 10 minutes |
 | `503` | The email service did not take the letter |
 
 ---

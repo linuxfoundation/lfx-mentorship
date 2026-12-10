@@ -35,7 +35,7 @@ A re-opened application counts as one of your three open applications again, so 
 
 ## I lost my graduation email — can I get my completion letter again?
 
-Yes. In LFX Self Serve, open your mentee overview and choose **Email me my completion letter** on your **Graduated** application. The letter goes to the email on your LF account. It is a new copy dated today, with the program, the term and the program's current mentors, not the original email. When the program is published and the term has not been deleted, it also links to your public mentee page, where anyone can see that you graduated.
+Yes. In LFX Self Serve, open your mentee overview and choose **Email me my completion letter** on your **Graduated** application. The letter goes to the email on your LF account. It is a new copy dated today, with the program, the term and the program's current mentors, not the original email. When the program is published and the term has not been deleted, it also links to your public mentee page, where anyone can see that you graduated. You can ask for the letter once every 10 minutes.
 
 ## I was marked as graduated by mistake — can it be undone?
 
