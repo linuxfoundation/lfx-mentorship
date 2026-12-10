@@ -149,6 +149,14 @@ func TestUserRepository_LFIDIgnoresLetterCase(t *testing.T) {
 			t.Errorf("%s: user = %+v; want row %s with lfid %q and email %q", tc.label, u, created.ID, tc.wantLFID, email)
 		}
 	}
+	// With an access grant, FGA tuples name the stored spelling, so a sign-in in another case keeps it.
+	if _, err := pool.Exec(ctx, `INSERT INTO mentorship_approver_team_members (user_id) VALUES ($1)`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := repo.BootstrapByLFID(ctx, models.UserCreateInput{LFID: &upper, Email: &email}); err != nil || u.LFID == nil || *u.LFID != stored {
+		t.Fatalf("bootstrap with a grant = %+v, %v; want lfid %q kept", u, err, stored)
+	}
+
 	var rows int
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE lower(lfid) = 'janedoe'`).Scan(&rows); err != nil {
 		t.Fatal(err)

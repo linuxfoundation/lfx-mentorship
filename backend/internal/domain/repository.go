@@ -15,7 +15,8 @@ type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*models.User, error)
 	// GetByLFID and the upserts match an LFID ignoring letter case. UpsertByLFID keeps the stored
 	// spelling; the sign-in upserts, BootstrapByLFID and UpsertByLFIDIfUnchanged, replace it with
-	// the caller's verified one.
+	// the caller's verified one unless the user has access grants, whose FGA tuples name the stored
+	// spelling.
 	GetByLFID(ctx context.Context, lfid string) (*models.User, error)
 	List(ctx context.Context, filter models.UserFilter) ([]*models.User, *models.PaginationMeta, error)
 	Create(ctx context.Context, input models.UserCreateInput) (*models.User, error)

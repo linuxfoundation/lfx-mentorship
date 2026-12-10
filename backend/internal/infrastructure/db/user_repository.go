@@ -99,7 +99,7 @@ func (r *UserRepository) UpsertByLFID(ctx context.Context, input models.UserCrea
 // BootstrapByLFID is UpsertByLFID for the caller's own sign-in, whose email is the verified token
 // claim: any other row still holding that address, another LF account's or an imported row
 // without an LFID, is stale and gives it up. Without a claim the stored email is kept. The LFID is
-// the caller's own, so its spelling replaces the stored one.
+// the caller's own, so its spelling replaces the stored one unless the user has access grants.
 func (r *UserRepository) BootstrapByLFID(ctx context.Context, input models.UserCreateInput) (*models.User, error) {
 	return r.upsertByLFID(ctx, input, emailWrite{release: true}, true)
 }
@@ -108,7 +108,8 @@ func (r *UserRepository) BootstrapByLFID(ctx context.Context, input models.UserC
 // replaces the stored email only while the row is as it was read before the lookup. updatedOn is
 // the row's updated_on then, nil for no row. The updated_on trigger changes it on every write, so
 // an email another sign-in stored meanwhile is kept even when it is the address already stored.
-// It serves the caller's own sign-in too, so the LFID's spelling replaces the stored one.
+// It serves the caller's own sign-in too, so the LFID's spelling replaces the stored one unless
+// the user has access grants.
 func (r *UserRepository) UpsertByLFIDIfUnchanged(ctx context.Context, input models.UserCreateInput, updatedOn *time.Time) (*models.User, error) {
 	return r.upsertByLFID(ctx, input, emailWrite{guarded: true, updatedOn: updatedOn}, true)
 }
@@ -136,7 +137,8 @@ type emailWrite struct {
 // input has none. It matches the LFID ignoring letter case. signIn says the LFID is the
 // caller's verified username, whose spelling replaces the stored one: the API resolves each
 // request's principal to the stored spelling, and FGA tuples are written under it. Otherwise
-// the stored spelling is kept.
+// the stored spelling is kept, and also on sign-in while the user holds anything an FGA tuple
+// names them in, since renaming would leave those tuples under the old spelling.
 func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCreateInput, email emailWrite, signIn bool) (*models.User, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -170,7 +172,12 @@ func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCrea
 		INSERT INTO users (id, email, lfid, name, given_name, family_name, avatar_url)
 		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
 		ON CONFLICT ((lower(lfid))) DO UPDATE SET
-			lfid = CASE WHEN $9::bool THEN $2::text ELSE users.lfid END,
+			lfid = CASE WHEN $9::bool
+					AND NOT EXISTS (SELECT 1 FROM program_members WHERE user_id = users.id)
+					AND NOT EXISTS (SELECT 1 FROM applications WHERE user_id = users.id)
+					AND NOT EXISTS (SELECT 1 FROM tasks WHERE assignee_id = users.id)
+					AND NOT EXISTS (SELECT 1 FROM mentorship_approver_team_members WHERE user_id = users.id)
+				THEN $2::text ELSE users.lfid END,
 			email = CASE WHEN $7::bool AND users.updated_on IS DISTINCT FROM $8::timestamptz THEN users.email
 				ELSE COALESCE($1::text, users.email) END,
 			name = COALESCE($3::text, users.name),
