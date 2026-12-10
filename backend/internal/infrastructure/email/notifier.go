@@ -759,29 +759,76 @@ func (n *Notifier) NotifyMenteeWithdrawn(ctx context.Context, applicationID stri
 // NotifyMenteeGraduated sends the mentee a letter certifying they completed the program.
 func (n *Notifier) NotifyMenteeGraduated(ctx context.Context, applicationID string) {
 	n.dispatch(ctx, templateMenteeGraduated, func(ctx context.Context) ([]Message, error) {
-		app, term, program, err := n.applicationContext(ctx, applicationID)
+		msg, err := n.graduationLetter(ctx, applicationID)
 		if err != nil {
 			return nil, err
 		}
-		user, to, err := n.recipient(ctx, app.UserID)
-		if err != nil {
-			return nil, err
-		}
-		mentors, err := n.mentorNames(ctx, program.ID)
-		if err != nil {
-			return nil, err
-		}
-		msg, err := render(templateMenteeGraduated, to, "Congratulations! You have graduated from "+program.Name+" mentorship program.", templateData{
-			Letter:             true,
-			IssuedDate:         time.Now().UTC().Format(dateLayout),
-			MenteeName:         fullName(user, deref(user.LFID)),
-			ProgramName:        program.Name,
-			ProgramDescription: strings.TrimSpace(deref(program.Description)),
-			TermStart:          termDate(term.StartDateTime, monthLayout),
-			TermEnd:            termDate(term.EndDateTime, monthLayout),
-			MentorNames:        mentors,
+		return []Message{msg}, nil
+	})
+}
+
+// SendMenteeGraduationLetter sends the mentee a new issue of their graduation letter and waits for
+// the send, so the caller learns whether it went out. The copy for the copy inbox still goes in the
+// background, and its failure is only logged.
+func (n *Notifier) SendMenteeGraduationLetter(ctx context.Context, applicationID string) error {
+	ctx, span := notifierTracer.Start(ctx, "email.send "+templateMenteeGraduated)
+	defer span.End()
+
+	lookupCtx, cancel := context.WithTimeout(ctx, n.lookupTimeout)
+	msg, err := n.graduationLetter(lookupCtx, applicationID)
+	cancel()
+	if err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("build graduation letter: %w", err)
+	}
+	if n.copyInbox != "" {
+		n.dispatch(ctx, templateMenteeGraduated, func(context.Context) ([]Message, error) {
+			return n.copies([]Message{msg}), nil
 		})
-		return []Message{msg}, err
+	}
+	if !n.recipientAllowed(strings.ToLower(msg.To)) {
+		n.logger.InfoContext(ctx, "email notification suppressed", "notification", templateMenteeGraduated)
+		return nil
+	}
+	receipt, err := n.send(ctx, msg)
+	if err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("%w: send graduation letter: %w", domain.ErrUpstreamUnavailable, err)
+	}
+	n.logger.InfoContext(ctx, "email notification sent", "notification", templateMenteeGraduated, "email_id", receipt.EmailID)
+	return nil
+}
+
+// graduationLetter builds the mentee's graduation letter from current data, dated today. It links
+// the mentee's public page only when that page lists the mentorship: the program is published and
+// the term is not deleted.
+func (n *Notifier) graduationLetter(ctx context.Context, applicationID string) (Message, error) {
+	app, term, program, err := n.applicationContext(ctx, applicationID)
+	if err != nil {
+		return Message{}, err
+	}
+	user, to, err := n.recipient(ctx, app.UserID)
+	if err != nil {
+		return Message{}, err
+	}
+	mentors, err := n.mentorNames(ctx, program.ID)
+	if err != nil {
+		return Message{}, err
+	}
+	var profileURL string
+	if program.Status == models.ProgramStatusPublished && term.Status != models.ProgramTermStatusDeleted {
+		profileURL = n.publicURL + "/mentees/" + url.PathEscape(app.UserID)
+	}
+	return render(templateMenteeGraduated, to, "Congratulations! You have graduated from "+program.Name+" mentorship program.", templateData{
+		Letter:             true,
+		IssuedDate:         time.Now().UTC().Format(dateLayout),
+		MenteeName:         fullName(user, deref(user.LFID)),
+		ProgramName:        program.Name,
+		ProgramDescription: strings.TrimSpace(deref(program.Description)),
+		TermStart:          termDate(term.StartDateTime, monthLayout),
+		TermEnd:            termDate(term.EndDateTime, monthLayout),
+		MentorNames:        mentors,
+		ProfileURL:         profileURL,
 	})
 }
 

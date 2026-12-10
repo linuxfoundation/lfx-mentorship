@@ -110,6 +110,12 @@ func (n *LogNotifier) NotifyMenteeGraduated(ctx context.Context, applicationID s
 	n.logger.InfoContext(ctx, "notify: mentee graduated", "application_id", applicationID)
 }
 
+// SendMenteeGraduationLetter logs a graduation-letter resend.
+func (n *LogNotifier) SendMenteeGraduationLetter(ctx context.Context, applicationID string) error {
+	n.logger.InfoContext(ctx, "notify: mentee graduation letter sent again", "application_id", applicationID)
+	return nil
+}
+
 // NotifyMenteeTaskAssigned logs a task-assigned event.
 func (n *LogNotifier) NotifyMenteeTaskAssigned(ctx context.Context, taskID string) {
 	n.logger.InfoContext(ctx, "notify: mentee task assigned", "task_id", taskID)

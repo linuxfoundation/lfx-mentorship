@@ -263,6 +263,22 @@ spec:
             values:
               aud: {{ .Values.app.audience | quote }}
 
+    # A graduate emails their completion letter to themselves again. No FGA relation: the service
+    # sends only for the caller's own graduated mentee application and answers 404 for any other.
+    - id: rule:lfx:lfx-mentorship-backend:me-application-completion-letter
+      allow_encoded_slashes: "off"
+      match:
+        methods: [POST]
+        routes:
+          - path: /mentorship/v1/me/applications/:id/completion-letter
+      execute:
+        - authenticator: oidc
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience | quote }}
+
     - id: rule:lfx:lfx-mentorship-backend:me-program-membership-withdraw
       allow_encoded_slashes: "off"
       match:

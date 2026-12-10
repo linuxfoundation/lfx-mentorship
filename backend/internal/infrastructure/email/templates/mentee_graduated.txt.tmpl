@@ -9,7 +9,9 @@ This is to certify that {{.MenteeName}} successfully completed the {{.ProgramNam
 {{.}}{{end}}
 
 {{.MenteeName}} learned to explore and learn new areas of code, work with the {{.ProgramName}} community, and internalized the open source philosophy. Please reach out if you have any questions.
-
+{{with .ProfileURL}}
+This mentorship is listed on {{$.MenteeName}}'s public LFX Mentorship page: {{.}}
+{{end}}
 Sincerely,
 The Linux Foundation Mentorship Team,
 The Linux Foundation

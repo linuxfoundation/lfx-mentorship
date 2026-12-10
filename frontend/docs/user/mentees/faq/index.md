@@ -1,8 +1,8 @@
 ---
 title: Mentees FAQ
 description: Common questions about mentee applications, withdrawals, tasks and graduation.
-tags: [faq, mentees, applications, withdraw, re-open, graduation, tasks, stipend, evaluation]
-last_updated: 2026-12-02
+tags: [faq, mentees, applications, withdraw, re-open, graduation, completion letter, tasks, stipend, evaluation]
+last_updated: 2026-12-10
 display_order: 9
 intercom_collection: LFX Mentorship
 ---
@@ -32,6 +32,10 @@ No. Programs receive many more applications than they can accept, so mentors and
 Yes. Ask a Program Admin of the program to re-open the application. It goes back to **Pending**, and they decide on it again. You cannot re-open it yourself, and no email is sent. Your tasks stay as they were, and if the program added a prerequisite in the meantime, you get a task for it.
 
 A re-opened application counts as one of your three open applications again, so it can't be re-opened while you already have three. It also can't be re-opened once the term has closed, or while you have another open application to the same term.
+
+## I lost my graduation email — can I get my completion letter again?
+
+Yes. In LFX Self Serve, open your mentee overview and choose **Email me my completion letter** on your **Graduated** application. The letter goes to the email on your LF account. It is a new copy dated today, with the program, the term and the program's current mentors, not the original email. When the program is published, it also links to your public mentee page, where anyone can see that you graduated.
 
 ## I was marked as graduated by mistake — can it be undone?
 

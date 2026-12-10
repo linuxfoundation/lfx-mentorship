@@ -1377,6 +1377,111 @@ func TestNotifyMenteeGraduated_WithoutMentorsOrDescription(t *testing.T) {
 	}
 }
 
+func TestNotifyMenteeGraduated_LinksPublicPageOnlyWhenItListsTheMentorship(t *testing.T) {
+	const line = "This mentorship is listed on Mia Mentee's public LFX Mentorship page: " + testPublicSiteURL + "/mentees/mentee"
+	for name, tc := range map[string]struct {
+		program models.ProgramStatus
+		term    models.ProgramTermStatus
+		linked  bool
+	}{
+		"published program, closed term":  {program: models.ProgramStatusPublished, term: models.ProgramTermStatusClosed, linked: true},
+		"published program, deleted term": {program: models.ProgramStatusPublished, term: models.ProgramTermStatusDeleted},
+		"hidden program":                  {program: models.ProgramStatusHidden, term: models.ProgramTermStatusClosed},
+		"archived program":                {program: models.ProgramStatusArchived, term: models.ProgramTermStatusClosed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.program.Status = tc.program
+			f.n.repos.Terms.(*termRepoStub).term.Status = tc.term
+
+			f.n.NotifyMenteeGraduated(context.Background(), "a1")
+
+			sent := f.wait(t)
+			if len(sent) != 1 {
+				t.Fatalf("sent = %+v", sent)
+			}
+			if tc.linked {
+				mustContain(t, "text", sent[0].Text, "any questions.\n\n"+line+"\n\nSincerely,")
+				mustContain(t, "html", sent[0].HTML, `<a href="`+testPublicSiteURL+`/mentees/mentee" target="_blank">`)
+				return
+			}
+			for _, body := range []string{sent[0].Text, sent[0].HTML} {
+				if strings.Contains(body, "/mentees/") {
+					t.Fatalf("letter links the public page:\n%s", body)
+				}
+			}
+			mustContain(t, "text", sent[0].Text, "any questions.\n\nSincerely,")
+		})
+	}
+}
+
+func TestSendMenteeGraduationLetter_SendsBeforeReturning(t *testing.T) {
+	f := newFixture()
+	f.program.Status = models.ProgramStatusPublished
+
+	if err := f.n.SendMenteeGraduationLetter(context.Background(), "a1"); err != nil {
+		t.Fatalf("SendMenteeGraduationLetter: %v", err)
+	}
+	f.sender.mu.Lock()
+	direct := slices.Clone(f.sender.sent)
+	f.sender.mu.Unlock()
+	if !slices.ContainsFunc(direct, func(m Message) bool { return m.To == "mentee@linuxfoundation.org" }) {
+		t.Fatalf("returned before the letter was sent: %+v", direct)
+	}
+
+	all := byRecipient(f.waitAll(t))
+	if len(all) != 2 {
+		t.Fatalf("sent = %+v, want the letter and its copy", all)
+	}
+	letter := all["mentee@linuxfoundation.org"]
+	if letter.Subject != "Congratulations! You have graduated from Kernel <Dev> mentorship program." {
+		t.Fatalf("letter = %+v", letter)
+	}
+	mustContain(t, "text", letter.Text,
+		time.Now().UTC().Format(dateLayout)+"\n\nTo Whom It May Concern:",
+		"from September 2026 - November 2026.",
+		testPublicSiteURL+"/mentees/mentee",
+	)
+	if copied := all[testCopyInbox]; copied.Subject != copySubjectPrefix+"mentee@linuxfoundation.org] "+letter.Subject {
+		t.Fatalf("copy = %+v", copied)
+	}
+}
+
+func TestSendMenteeGraduationLetter_ReportsFailures(t *testing.T) {
+	t.Run("send fails", func(t *testing.T) {
+		f := newFixture()
+		f.sender.failFor = map[string]bool{"mentee@linuxfoundation.org": true}
+		err := f.n.SendMenteeGraduationLetter(context.Background(), "a1")
+		if !errors.Is(err, domain.ErrUpstreamUnavailable) || !errors.Is(err, ErrRejected) {
+			t.Fatalf("err = %v, want ErrUpstreamUnavailable wrapping ErrRejected", err)
+		}
+		f.wait(t)
+	})
+	t.Run("mentee has no email", func(t *testing.T) {
+		f := newFixture()
+		f.users.users["mentee"].Email = nil
+		err := f.n.SendMenteeGraduationLetter(context.Background(), "a1")
+		if err == nil || errors.Is(err, domain.ErrUpstreamUnavailable) {
+			t.Fatalf("err = %v, want a build error", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
+}
+
+func TestSendMenteeGraduationLetter_SuppressedRecipient(t *testing.T) {
+	f := newFixture()
+	f.n.allowedRecipients = recipientSet([]string{"someone-else@linuxfoundation.org"})
+
+	if err := f.n.SendMenteeGraduationLetter(context.Background(), "a1"); err != nil {
+		t.Fatalf("SendMenteeGraduationLetter: %v", err)
+	}
+	if sent := f.wait(t); len(sent) != 0 {
+		t.Fatalf("sent = %+v, want the letter suppressed", sent)
+	}
+}
+
 func TestNotifyMenteeTaskAssigned(t *testing.T) {
 	appID := "a1"
 	created := time.Date(2026, time.October, 5, 23, 0, 0, 0, time.UTC)
