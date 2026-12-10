@@ -230,8 +230,6 @@ func TestApplicationHandler_AdminActionsPassPrincipalAsActor(t *testing.T) {
 	}
 }
 
-// The status route passes the reason note on with the caller's identity, naming them by their name,
-// or by their username when the token carries none, for the entry appended to the private note.
 func TestApplicationHandler_SendCompletionLetter(t *testing.T) {
 	var gotID, gotActor string
 	h := newApplicationHandler(&stubApplicationSvc{
@@ -283,6 +281,8 @@ func TestApplicationHandler_SendCompletionLetter_Errors(t *testing.T) {
 	}
 }
 
+// The status route passes the reason note on with the caller's identity, naming them by their name,
+// or by their username when the token carries none, for the entry appended to the private note.
 func TestApplicationHandler_UpdateStatus_PassesNoteAndActor(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
