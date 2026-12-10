@@ -62,7 +62,7 @@ const (
 )
 
 const (
-	// monthLayout renders a term as the legacy acceptance email did.
+	// monthLayout renders a term as the legacy acceptance and graduation emails did.
 	monthLayout = "January 2006"
 	// dateLayout renders a calendar date in task and graduation emails.
 	dateLayout = "January 2, 2006"
@@ -777,8 +777,8 @@ func (n *Notifier) NotifyMenteeGraduated(ctx context.Context, applicationID stri
 			MenteeName:         fullName(user, deref(user.LFID)),
 			ProgramName:        program.Name,
 			ProgramDescription: strings.TrimSpace(deref(program.Description)),
-			TermStart:          termDate(term.StartDateTime, dateLayout),
-			TermEnd:            termDate(term.EndDateTime, dateLayout),
+			TermStart:          termDate(term.StartDateTime, monthLayout),
+			TermEnd:            termDate(term.EndDateTime, monthLayout),
 			MentorNames:        mentors,
 		})
 		return []Message{msg}, err
