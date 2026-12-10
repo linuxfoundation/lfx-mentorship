@@ -14,7 +14,8 @@ SET LOCAL search_path TO mentorship, public;
 -- rows nothing points at, keeping the one in use or, among unused ones, the most
 -- recently updated. A group where more than one row is in use still fails the
 -- index below, to be merged by hand: this never deletes a profile, membership,
--- application, task, approver or program submitter.
+-- application, task (quarantined ones included, whose table has no foreign keys
+-- to stop the delete), approver or program submitter.
 WITH duplicates AS (
   SELECT u.id,
          used,
@@ -25,6 +26,7 @@ WITH duplicates AS (
          OR EXISTS (SELECT 1 FROM program_members WHERE user_id = u.id)
          OR EXISTS (SELECT 1 FROM applications WHERE user_id = u.id)
          OR EXISTS (SELECT 1 FROM tasks WHERE assignee_id = u.id OR owner_id = u.id)
+         OR EXISTS (SELECT 1 FROM quarantined_tasks WHERE assignee_id = u.id OR owner_id = u.id)
          OR EXISTS (SELECT 1 FROM mentorship_approver_team_members WHERE user_id = u.id)
          OR EXISTS (SELECT 1 FROM programs WHERE lfid = u.lfid) AS used
    ) r
