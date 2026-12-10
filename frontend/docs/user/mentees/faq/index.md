@@ -1,7 +1,7 @@
 ---
 title: Mentees FAQ
 description: Common questions about mentee applications, withdrawals, tasks and graduation.
-tags: [faq, mentees, applications, withdraw, re-open, graduation, completion letter, tasks, stipend, evaluation]
+tags: [faq, mentees, applications, withdraw, re-open, graduation, tasks, stipend, evaluation]
 last_updated: 2026-12-10
 display_order: 9
 intercom_collection: LFX Mentorship
