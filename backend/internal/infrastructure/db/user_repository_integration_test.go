@@ -437,6 +437,59 @@ func TestUserRepository_UpsertByLFIDIfUnchanged(t *testing.T) {
 	})
 }
 
+// A grant written for a user while their sign-in in another letter case runs is seen by the
+// sign-in's grant check, so the spelling the grant's FGA tuple names is kept. The sign-in carries no
+// email, the path that took no row lock before the upsert.
+func TestUserRepository_BootstrapByLFID_KeepsSpellingForAConcurrentGrant(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	repo := NewUserRepository(pool)
+	stored, signedIn := "GrantRace", "grantrace"
+	user, err := repo.UpsertByLFID(ctx, models.UserCreateInput{LFID: &stored})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The grant, stopped before it commits; its foreign key holds a key-share lock on the user row.
+	grant, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = grant.Rollback(ctx) }()
+	if _, err := grant.Exec(ctx, `INSERT INTO mentorship_approver_team_members (user_id) VALUES ($1)`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	signIn := make(chan *models.User, 1)
+	go func() {
+		u, err := repo.BootstrapByLFID(ctx, models.UserCreateInput{LFID: &signedIn})
+		if err != nil {
+			t.Errorf("sign-in: %v", err)
+		}
+		signIn <- u
+	}()
+
+	// Commit the grant only once the sign-in is waiting on it.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sign-in never waited on the uncommitted grant")
+		}
+	}
+	if err := grant.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u := <-signIn; u == nil || u.LFID == nil || *u.LFID != stored {
+		t.Fatalf("sign-in = %+v; want lfid %q kept for the grant", u, stored)
+	}
+}
+
 // A write that stores an address for the first time leaves no row for a later claim to lock.
 // A verified sign-in for the same address waits for that write to finish and then takes the
 // address back, instead of finding no holder to release and failing on the unique email.

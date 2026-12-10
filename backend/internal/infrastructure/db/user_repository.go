@@ -152,13 +152,15 @@ func (r *UserRepository) upsertByLFID(ctx context.Context, input models.UserCrea
 		if _, err := tx.Exec(ctx, lockUserEmail, *input.Email); err != nil {
 			return nil, fmt.Errorf("lock user email: %w", err)
 		}
-		// Lock the caller's row and the one holding the address in ID order first, whether or not
-		// the address is released: two accounts writing each other's address would otherwise each
-		// lock their own row, then deadlock on the other's.
-		if _, err := tx.Exec(ctx, `
-			SELECT id FROM users WHERE lower(lfid) = lower($2) OR email = $1 ORDER BY id FOR UPDATE`, *input.Email, input.LFID); err != nil {
-			return nil, fmt.Errorf("lock users for email write: %w", err)
-		}
+	}
+	// Lock the caller's row, and any row holding the address, in ID order before the upsert,
+	// whether or not the address is released: two accounts writing each other's address would
+	// otherwise each lock their own row, then deadlock on the other's. The lock also waits out a
+	// grant being written for the caller, which the upsert's grant check, reading a snapshot from
+	// after this statement, then sees.
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM users WHERE lower(lfid) = lower($2) OR email = $1 ORDER BY id FOR UPDATE`, input.Email, input.LFID); err != nil {
+		return nil, fmt.Errorf("lock users for upsert: %w", err)
 	}
 	if email.release && input.Email != nil {
 		if _, err := tx.Exec(ctx, `

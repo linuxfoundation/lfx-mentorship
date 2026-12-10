@@ -195,6 +195,33 @@ func TestProgramMemberService_Create_ExistingUserWithoutEmailGetsPrimaryEmail(t 
 	}
 }
 
+// A legacy row may store a spelling the LF account does not have: auth-service, which matches
+// case-sensitively, misses the stored spelling and is asked again for the requested one. The
+// stored spelling is kept.
+func TestProgramMemberService_Create_ExistingUserStoredInAnotherCase(t *testing.T) {
+	for name, input := range map[string]models.ProgramMemberCreateInput{
+		"by lfid":  {LFID: "Mentor-LFID"},
+		"by email": {Email: ptr("mentor@example.org")},
+	} {
+		input.MemberType = models.MemberTypeMentor
+		var captured models.ProgramMemberCreateInput
+		users := &stubInviteeUsers{}
+		dir := &stubDirectory{
+			usernames: map[string]string{"mentor@example.org": "Mentor-LFID"},
+			emails:    map[string]string{"Mentor-LFID": "mentor@example.org"},
+		}
+		svc := newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{})
+		users.emails = map[string]string{}
+		if _, err := createAsAdmin(svc, input); err != nil || captured.UserID != "mentor-1" {
+			t.Errorf("%s: err = %v, user_id = %q; want existing mentor-1", name, err, captured.UserID)
+			continue
+		}
+		if users.upserted == nil || *users.upserted.LFID != "mentor-lfid" || users.upserted.Email == nil || *users.upserted.Email != "mentor@example.org" {
+			t.Errorf("%s: upserted = %+v; want the stored spelling with the account's primary email", name, users.upserted)
+		}
+	}
+}
+
 func TestProgramMemberService_Create_ExistingUserWithoutEmailLookupErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		dir       *stubDirectory
