@@ -362,6 +362,7 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			r.Patch("/me", userH.UpdateMe)
 			r.Delete("/me", userH.DeleteMe)
 			r.Get("/me/applications", applicationH.ListByMe)
+			r.Post("/me/applications/{id}/completion-letter", applicationH.SendCompletionLetter)
 			r.Get("/me/programs", programH.ListMine)
 			r.Get("/me/mentor-programs", mentorH.ListMine)
 			r.Get("/me/program-memberships", programMemberH.ListMine)

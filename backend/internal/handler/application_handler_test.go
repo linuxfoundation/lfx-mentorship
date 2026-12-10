@@ -32,6 +32,7 @@ type stubApplicationSvc struct {
 	delete             func(ctx context.Context, id, actorID string) error
 	bulkDecline        func(ctx context.Context, termID, actorID string) (int, error)
 	listPastMentees    func(ctx context.Context, termID string) ([]*models.Application, error)
+	sendLetter         func(ctx context.Context, id, actorID string) error
 }
 
 func (s *stubApplicationSvc) ListByUser(ctx context.Context, userID string, f models.ApplicationFilter) ([]*models.Application, *models.PaginationMeta, error) {
@@ -97,6 +98,12 @@ func (s *stubApplicationSvc) WithdrawForMenteeAfterGatewayAuthorization(ctx cont
 func (s *stubApplicationSvc) Delete(ctx context.Context, id, actorID string) error {
 	if s.delete != nil {
 		return s.delete(ctx, id, actorID)
+	}
+	return nil
+}
+func (s *stubApplicationSvc) SendCompletionLetter(ctx context.Context, id, actorID string) error {
+	if s.sendLetter != nil {
+		return s.sendLetter(ctx, id, actorID)
 	}
 	return nil
 }
@@ -220,6 +227,58 @@ func TestApplicationHandler_AdminActionsPassPrincipalAsActor(t *testing.T) {
 	h.BulkDeclineByTerm(w, r)
 	if w.Code != http.StatusOK || declineActor != "admin-user" {
 		t.Fatalf("bulk decline: got %d with actor %q; want 200 with admin-user", w.Code, declineActor)
+	}
+}
+
+func TestApplicationHandler_SendCompletionLetter(t *testing.T) {
+	var gotID, gotActor string
+	h := newApplicationHandler(&stubApplicationSvc{
+		sendLetter: func(_ context.Context, id, actorID string) error {
+			gotID, gotActor = id, actorID
+			return nil
+		},
+	})
+	r := requestWithChiParam(requestWithPrincipal(httptest.NewRequest(http.MethodPost, "/me/applications/app-1/completion-letter", nil), "mentee-user"), "id", "app-1")
+	w := httptest.NewRecorder()
+	h.SendCompletionLetter(w, r)
+	if w.Code != http.StatusNoContent || gotID != "app-1" || gotActor != "mentee-user" {
+		t.Fatalf("got %d for %q as %q; want 204 for app-1 as mentee-user", w.Code, gotID, gotActor)
+	}
+}
+
+func TestApplicationHandler_SendCompletionLetter_Errors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		principal bool
+		err       error
+		want      int
+	}{
+		"no principal":          {want: http.StatusUnauthorized},
+		"not the caller's":      {principal: true, err: domain.ErrApplicationNotFound, want: http.StatusNotFound},
+		"not graduated":         {principal: true, err: domain.ErrInvalidStateTransition, want: http.StatusConflict},
+		"sent too recently":     {principal: true, err: domain.ErrTooManyRequests, want: http.StatusTooManyRequests},
+		"email service failure": {principal: true, err: domain.ErrUpstreamUnavailable, want: http.StatusServiceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			h := newApplicationHandler(&stubApplicationSvc{
+				sendLetter: func(context.Context, string, string) error {
+					called = true
+					return tc.err
+				},
+			})
+			r := requestWithChiParam(httptest.NewRequest(http.MethodPost, "/me/applications/app-1/completion-letter", nil), "id", "app-1")
+			if tc.principal {
+				r = requestWithPrincipal(r, "mentee-user")
+			}
+			w := httptest.NewRecorder()
+			h.SendCompletionLetter(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("got %d, want %d", w.Code, tc.want)
+			}
+			if called != tc.principal {
+				t.Fatalf("service called = %v, want %v", called, tc.principal)
+			}
+		})
 	}
 }
 

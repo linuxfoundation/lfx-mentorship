@@ -30,6 +30,7 @@ type applicationService interface {
 	WithdrawForMenteeAfterGatewayAuthorization(ctx context.Context, id string) (*models.Application, error)
 	BulkDeclineByTerm(ctx context.Context, termID, actorID string) (int, error)
 	ListPastMenteesByTerm(ctx context.Context, termID string) ([]*models.Application, error)
+	SendCompletionLetter(ctx context.Context, id, actorID string) error
 }
 
 func (h *ApplicationHandler) ListByProgram(w http.ResponseWriter, r *http.Request) {
@@ -357,6 +358,21 @@ func (h *ApplicationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	id := chi.URLParam(r, "id")
 	if err := h.svc.Delete(r.Context(), id, principal.UserID); err != nil {
+		Error(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SendCompletionLetter handles POST /v1/me/applications/{id}/completion-letter: it emails the
+// caller a new issue of the graduation letter for their own graduated mentee application.
+func (h *ApplicationHandler) SendCompletionLetter(w http.ResponseWriter, r *http.Request) {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		Error(w, domain.ErrUnauthorized)
+		return
+	}
+	if err := h.svc.SendCompletionLetter(r.Context(), chi.URLParam(r, "id"), principal.UserID); err != nil {
 		Error(w, err)
 		return
 	}

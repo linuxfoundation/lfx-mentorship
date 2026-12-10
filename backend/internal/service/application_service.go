@@ -671,6 +671,55 @@ func (s *ApplicationService) BulkDeclineByTerm(ctx context.Context, termID, acto
 	return len(declined), nil
 }
 
+// completionLetterCooldown is how long after one completion letter send another is refused for the
+// same application, so one user cannot flood their inbox, the staff copy inbox or the send rate.
+const completionLetterCooldown = 10 * time.Minute
+
+// SendCompletionLetter emails the caller a new issue of the graduation letter for their own
+// graduated mentee application, waiting for the send. Program and term status do not matter: a
+// graduate of a hidden program or a closed or deleted term gets the letter too. The application
+// does not change and nothing else is sent. An application that is not the caller's mentee
+// application is reported as not found, so IDs cannot be probed. A send within
+// completionLetterCooldown of the last one is refused with ErrTooManyRequests; a failed send does
+// not count.
+func (s *ApplicationService) SendCompletionLetter(ctx context.Context, id, actorID string) error {
+	ctx, span := applicationSvcTracer.Start(ctx, "ApplicationService.SendCompletionLetter")
+	defer span.End()
+	span.SetAttributes(attribute.String("application.id", id))
+
+	if actorID == "" {
+		return fmt.Errorf("%w: actor identity is required", domain.ErrForbidden)
+	}
+	app, err := s.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if app.UserID != actorID || app.Role != models.ApplicationRoleMentee {
+		return fmt.Errorf("%w: not the caller's mentee application", domain.ErrApplicationNotFound)
+	}
+	if app.Status != models.ApplicationStatusGraduated {
+		return fmt.Errorf("%w: a %s application has no completion letter", domain.ErrInvalidStateTransition, app.Status)
+	}
+	claimed, err := s.repo.ClaimCompletionLetterSend(ctx, app.ID, completionLetterCooldown)
+	if err != nil {
+		span.RecordError(err)
+		return err
+	}
+	if !claimed {
+		return fmt.Errorf("%w: the completion letter was sent in the last %d minutes; try again later",
+			domain.ErrTooManyRequests, int(completionLetterCooldown.Minutes()))
+	}
+	if err := s.notifier.SendMenteeGraduationLetter(ctx, app.ID); err != nil {
+		span.RecordError(err)
+		// A failed send must not hold the cooldown; the request may already be canceled.
+		if releaseErr := s.repo.ReleaseCompletionLetterSend(context.WithoutCancel(ctx), app.ID); releaseErr != nil {
+			span.RecordError(releaseErr)
+		}
+		return fmt.Errorf("send completion letter: %w", err)
+	}
+	return nil
+}
+
 // notifyMenteesDeclined tells the mentee of each bulk-declined application.
 func notifyMenteesDeclined(ctx context.Context, notifier domain.Notifier, declined []*models.Application) {
 	for _, a := range declined {

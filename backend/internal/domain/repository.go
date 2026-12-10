@@ -211,6 +211,11 @@ type ApplicationRepository interface {
 	ListPastMenteesByTerm(ctx context.Context, termID string) ([]*models.Application, error)
 	// ListPrerequisiteRemindersDue returns the applications due a prerequisite reminder on now's UTC day.
 	ListPrerequisiteRemindersDue(ctx context.Context, now time.Time) ([]*models.PrerequisiteReminderCandidate, error)
+	// ClaimCompletionLetterSend records a completion letter send for an application now, unless one
+	// was recorded within cooldown, and reports whether it did: concurrent callers get one claim.
+	ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error)
+	// ReleaseCompletionLetterSend forgets an application's recorded send, so a failed send can be retried.
+	ReleaseCompletionLetterSend(ctx context.Context, id string) error
 }
 
 // FileReplacement points a file column at a freshly written object.

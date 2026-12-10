@@ -17,7 +17,7 @@ from the gateway RuleSet/OpenFGA model.
 The gateway-authorized API uses canonical resource paths:
 
 - Self-service user and profile mutations use `/me` and `/me/profiles`.
-- User application reads use `/me/applications`.
+- User application reads use `/me/applications`; a graduate emails their completion letter again with `/me/applications/{id}/completion-letter`.
 - Mentor self-service program requests use `/me/program-memberships`.
 - Program admins list their programs with `/me/programs`.
 - Project admins list a project's programs with `/projects/{project_uid}/programs`, and a foundation's with `include_subprojects=true`.
@@ -2103,6 +2103,37 @@ Admin sets it on acceptance.
 
 **Response** `204`  
 **Errors** `401`, `403`, `404`
+
+---
+
+#### `POST /v1/me/applications/{id}/completion-letter` 🔒
+
+Emails the caller their graduation letter again (template `mentee_graduated`),
+for their own `graduated` mentee application. The letter is built again from
+current data, as at graduation: today's date, the program name and description,
+the term by month and year, and the program's approved mentors. It links the
+mentee's public page (`/mentees/{user_id}` on the public site) only when the
+program is `published` and the term is not `deleted`.
+
+Program and term status are not checked, so a graduate of a `hidden` program or
+a `closed` or `deleted` term gets the letter too. The application does not
+change, and nothing else is sent. The call returns once the email service has
+taken the letter; the copy for the staff copy inbox goes in the background.
+
+The letter is sent at most once every 10 minutes per application, across all
+replicas. A send that fails does not count, so the caller can retry at once.
+
+**Response** `204`
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `401` | No signed-in user |
+| `404` | No mentee application with this ID belongs to the caller. Applications owned by other users return `404`, not `403`, so IDs cannot be probed. |
+| `409` | The application is not `graduated` |
+| `429` | The letter was already sent for this application in the last 10 minutes |
+| `503` | The email service did not take the letter |
 
 ---
 

@@ -47,6 +47,9 @@ type Notifier interface {
 	NotifyMenteeWithdrawn(ctx context.Context, applicationID string)
 	// NotifyMenteeGraduated sends the mentee a letter certifying they completed the program.
 	NotifyMenteeGraduated(ctx context.Context, applicationID string)
+	// SendMenteeGraduationLetter sends the mentee a new issue of their graduation letter, built from
+	// current data, and returns once it is sent: unlike the Notify methods, it reports a failure.
+	SendMenteeGraduationLetter(ctx context.Context, applicationID string) error
 	// NotifyMenteeTaskAssigned tells the mentee a reviewer assigned them a task.
 	NotifyMenteeTaskAssigned(ctx context.Context, taskID string)
 	// NotifyMenteeTaskChangesRequested tells an accepted mentee a reviewer sent their submitted

@@ -525,6 +525,8 @@ func TestMeProgramMembershipRulesNeedOnlyASignedInUser(t *testing.T) {
 		"me-program-membership-withdraw": "/mentorship/v1/me/program-memberships/:id/withdraw",
 		"me-program-membership-accept":   "/mentorship/v1/me/program-memberships/:id/accept",
 		"me-program-membership-decline":  "/mentorship/v1/me/program-memberships/:id/decline",
+		// The service scopes the letter to the caller's own graduated mentee application.
+		"me-application-completion-letter": "/mentorship/v1/me/applications/:id/completion-letter",
 	} {
 		block := ruleBlock(t, id)
 		if strings.Count(block, "- path:") != 1 || !strings.Contains(block, "- path: "+route+"\n") {

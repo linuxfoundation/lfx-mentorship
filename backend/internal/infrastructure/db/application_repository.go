@@ -1193,3 +1193,44 @@ func (r *ApplicationRepository) ListPrerequisiteRemindersDue(ctx context.Context
 	}
 	return candidates, nil
 }
+
+// claimCompletionLetterSendSQL moves the application's sent_on to now only when the last send is at
+// least $2 seconds old, so a send within the cooldown returns no row. Concurrent claims on one
+// application serialise on its primary key and only the first returns a row.
+const claimCompletionLetterSendSQL = `
+	INSERT INTO completion_letter_sends (application_id, sent_on) VALUES ($1, clock_timestamp())
+	ON CONFLICT (application_id) DO UPDATE SET sent_on = EXCLUDED.sent_on
+	WHERE completion_letter_sends.sent_on <= EXCLUDED.sent_on - make_interval(secs => $2)
+	RETURNING true`
+
+// ClaimCompletionLetterSend records a completion letter send for an application now, unless one
+// was recorded within cooldown, and reports whether it did.
+func (r *ApplicationRepository) ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ClaimCompletionLetterSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	var claimed bool
+	err := r.pool.QueryRow(ctx, claimCompletionLetterSendSQL, id, cooldown.Seconds()).Scan(&claimed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		span.RecordError(err)
+		return false, fmt.Errorf("claim completion letter send: %w", err)
+	}
+	return claimed, nil
+}
+
+// ReleaseCompletionLetterSend forgets an application's recorded completion letter send.
+func (r *ApplicationRepository) ReleaseCompletionLetterSend(ctx context.Context, id string) error {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ReleaseCompletionLetterSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	if _, err := r.pool.Exec(ctx, `DELETE FROM completion_letter_sends WHERE application_id = $1`, id); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("release completion letter send: %w", err)
+	}
+	return nil
+}

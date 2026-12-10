@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,8 @@ type stubAppRepo struct {
 	bulkDecline       func(context.Context, string) ([]*models.Application, error)
 	listPastMentees   func(context.Context, string) ([]*models.Application, error)
 	listRemindersDue  func(context.Context, time.Time) ([]*models.PrerequisiteReminderCandidate, error)
+	claimLetter       func(context.Context, string, time.Duration) (bool, error)
+	releaseLetter     func(context.Context, string) error
 }
 
 func (m *stubAppRepo) GetByID(ctx context.Context, id string) (*models.Application, error) {
@@ -145,6 +148,18 @@ func (m *stubAppRepo) ListPrerequisiteRemindersDue(ctx context.Context, now time
 		return m.listRemindersDue(ctx, now)
 	}
 	return nil, nil
+}
+func (m *stubAppRepo) ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	if m.claimLetter != nil {
+		return m.claimLetter(ctx, id, cooldown)
+	}
+	return true, nil
+}
+func (m *stubAppRepo) ReleaseCompletionLetterSend(ctx context.Context, id string) error {
+	if m.releaseLetter != nil {
+		return m.releaseLetter(ctx, id)
+	}
+	return nil
 }
 
 type stubTermRepo struct {
@@ -450,6 +465,8 @@ type stubNotifier struct {
 	taskAssignedCalls         int
 	changesRequestedReasons   []string
 	prerequisiteReminders     []string
+	graduationLetters         []string
+	graduationLetterErr       error
 }
 
 func (n *stubNotifier) NotifyProgramSubmitted(_ context.Context, _, submitterID string) {
@@ -496,6 +513,10 @@ func (n *stubNotifier) NotifyMenteeAccepted(_ context.Context, _, _ string) { n.
 func (n *stubNotifier) NotifyMenteeDeclined(_ context.Context, _ string)    { n.menteeDeclinedCalls++ }
 func (n *stubNotifier) NotifyMenteeWithdrawn(_ context.Context, _ string)   { n.menteeWithdrawnCalls++ }
 func (n *stubNotifier) NotifyMenteeGraduated(_ context.Context, _ string)   { n.menteeGraduatedCalls++ }
+func (n *stubNotifier) SendMenteeGraduationLetter(_ context.Context, applicationID string) error {
+	n.graduationLetters = append(n.graduationLetters, applicationID)
+	return n.graduationLetterErr
+}
 func (n *stubNotifier) NotifyMenteeTaskAssigned(_ context.Context, _ string) {
 	n.taskAssignedCalls++
 }
@@ -1309,6 +1330,157 @@ func TestApplicationService_Create_InvalidAttendanceType_Rejected(t *testing.T) 
 	})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Errorf("expected ErrInvalidInput for unknown attendance_type, got %v", err)
+	}
+}
+
+// letterSends records the completion letter sends the stub repository claims and releases, and
+// refuses a claim for an application it already holds, as the cooldown does.
+type letterSends struct {
+	held      map[string]bool
+	claims    []string
+	cooldowns []time.Duration
+	releases  []string
+}
+
+// completionLetterSvc serves app as the only application, tracks letter sends in sends, and fails
+// the test on any application write.
+func completionLetterSvc(t *testing.T, app *models.Application, notifier *stubNotifier, sends *letterSends) *service.ApplicationService {
+	t.Helper()
+	sends.held = map[string]bool{}
+	repo := &stubAppRepo{
+		getByID: func(_ context.Context, id string) (*models.Application, error) {
+			if id != app.ID {
+				return nil, domain.ErrApplicationNotFound
+			}
+			return app, nil
+		},
+		update: func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error) {
+			t.Fatal("sending the completion letter must not update the application")
+			return nil, nil
+		},
+		claimLetter: func(_ context.Context, id string, cooldown time.Duration) (bool, error) {
+			sends.claims = append(sends.claims, id)
+			sends.cooldowns = append(sends.cooldowns, cooldown)
+			if sends.held[id] {
+				return false, nil
+			}
+			sends.held[id] = true
+			return true, nil
+		},
+		releaseLetter: func(_ context.Context, id string) error {
+			sends.releases = append(sends.releases, id)
+			delete(sends.held, id)
+			return nil
+		},
+	}
+	return service.NewApplicationService(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}, approvedProgramAdmin(), menteeProfiles(1), notifier)
+}
+
+func TestApplicationService_SendCompletionLetter_SendsForOwnGraduatedApplication(t *testing.T) {
+	notifier := &stubNotifier{}
+	app := &models.Application{ID: "app-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated, ProgramTermID: "term-1"}
+	sends := &letterSends{}
+	svc := completionLetterSvc(t, app, notifier, sends)
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); err != nil {
+		t.Fatalf("SendCompletionLetter: %v", err)
+	}
+	if !slices.Equal(notifier.graduationLetters, []string{"app-1"}) {
+		t.Fatalf("graduation letters = %v, want [app-1]", notifier.graduationLetters)
+	}
+	if notifier.menteeGraduatedCalls != 0 {
+		t.Fatalf("graduation notified %d times; the letter alone must be sent", notifier.menteeGraduatedCalls)
+	}
+	if !slices.Equal(sends.claims, []string{"app-1"}) || sends.cooldowns[0] <= 0 || len(sends.releases) != 0 {
+		t.Fatalf("claims = %v with cooldowns %v, releases = %v; want one claim for app-1 with a cooldown, kept", sends.claims, sends.cooldowns, sends.releases)
+	}
+}
+
+// A repeat within the cooldown is refused before anything is sent.
+func TestApplicationService_SendCompletionLetter_ThrottlesRepeat(t *testing.T) {
+	notifier := &stubNotifier{}
+	app := &models.Application{ID: "app-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated}
+	svc := completionLetterSvc(t, app, notifier, &letterSends{})
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); err != nil {
+		t.Fatalf("first send: %v", err)
+	}
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); !errors.Is(err, domain.ErrTooManyRequests) {
+		t.Fatalf("repeat send err = %v, want ErrTooManyRequests", err)
+	}
+	if len(notifier.graduationLetters) != 1 {
+		t.Fatalf("graduation letters = %v, want only the first", notifier.graduationLetters)
+	}
+}
+
+func TestApplicationService_SendCompletionLetter_ReportsClaimFailure(t *testing.T) {
+	notifier := &stubNotifier{}
+	dbErr := errors.New("database down")
+	repo := &stubAppRepo{
+		getByID: func(_ context.Context, id string) (*models.Application, error) {
+			return &models.Application{ID: id, UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated}, nil
+		},
+		claimLetter: func(context.Context, string, time.Duration) (bool, error) { return false, dbErr },
+	}
+	svc := service.NewApplicationService(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}, approvedProgramAdmin(), menteeProfiles(1), notifier)
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); !errors.Is(err, dbErr) {
+		t.Fatalf("err = %v, want the claim error", err)
+	}
+	if len(notifier.graduationLetters) != 0 {
+		t.Fatalf("letter sent without a claim: %v", notifier.graduationLetters)
+	}
+}
+
+func TestApplicationService_SendCompletionLetter_Refusals(t *testing.T) {
+	graduated := models.ApplicationStatusGraduated
+	for name, tc := range map[string]struct {
+		app     models.Application
+		id      string
+		actorID string
+		want    error
+	}{
+		"no actor":                {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: graduated}, id: "app-1", want: domain.ErrForbidden},
+		"missing application":     {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: graduated}, id: "app-2", actorID: "mentee-1", want: domain.ErrApplicationNotFound},
+		"another user's":          {app: models.Application{UserID: "mentee-2", Role: models.ApplicationRoleMentee, Status: graduated}, id: "app-1", actorID: "mentee-1", want: domain.ErrApplicationNotFound},
+		"mentor application":      {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentor, Status: graduated}, id: "app-1", actorID: "mentee-1", want: domain.ErrApplicationNotFound},
+		"accepted, not graduated": {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusAccepted}, id: "app-1", actorID: "mentee-1", want: domain.ErrInvalidStateTransition},
+		"withdrawn":               {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusWithdrawn}, id: "app-1", actorID: "mentee-1", want: domain.ErrInvalidStateTransition},
+	} {
+		t.Run(name, func(t *testing.T) {
+			notifier := &stubNotifier{}
+			app := tc.app
+			app.ID = "app-1"
+			sends := &letterSends{}
+			svc := completionLetterSvc(t, &app, notifier, sends)
+
+			err := svc.SendCompletionLetter(context.Background(), tc.id, tc.actorID)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if len(notifier.graduationLetters) != 0 || len(sends.claims) != 0 {
+				t.Fatalf("refused request sent letters %v and claimed %v", notifier.graduationLetters, sends.claims)
+			}
+		})
+	}
+}
+
+func TestApplicationService_SendCompletionLetter_ReportsSendFailure(t *testing.T) {
+	notifier := &stubNotifier{graduationLetterErr: fmt.Errorf("%w: email service down", domain.ErrUpstreamUnavailable)}
+	app := &models.Application{ID: "app-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated}
+	sends := &letterSends{}
+	svc := completionLetterSvc(t, app, notifier, sends)
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); !errors.Is(err, domain.ErrUpstreamUnavailable) {
+		t.Fatalf("err = %v, want ErrUpstreamUnavailable", err)
+	}
+	// The failed send does not hold the cooldown, so the graduate can try again at once.
+	if !slices.Equal(sends.releases, []string{"app-1"}) {
+		t.Fatalf("releases = %v, want [app-1]", sends.releases)
+	}
+	notifier.graduationLetterErr = nil
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); err != nil {
+		t.Fatalf("retry after a failed send: %v", err)
 	}
 }
 

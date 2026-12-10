@@ -58,6 +58,7 @@ func TestError_WrappedSentinels(t *testing.T) {
 		{errors.New("oops"), http.StatusInternalServerError},
 		{domain.ErrUnauthorized, http.StatusUnauthorized},
 		{domain.ErrForbidden, http.StatusForbidden},
+		{domain.ErrTooManyRequests, http.StatusTooManyRequests},
 		{domain.ErrConflict, http.StatusConflict},
 		{domain.ErrEmailInUse, http.StatusConflict},
 		{domain.ErrInvalidStateTransition, http.StatusConflict},
@@ -170,7 +171,7 @@ func TestError_LogsServerFaultsAndRejections(t *testing.T) {
 		}
 	}
 
-	for _, quiet := range []error{domain.ErrInvalidInput, domain.ErrUnauthorized, domain.ErrForbidden, domain.ErrProgramNotFound} {
+	for _, quiet := range []error{domain.ErrInvalidInput, domain.ErrUnauthorized, domain.ErrForbidden, domain.ErrTooManyRequests, domain.ErrProgramNotFound} {
 		buf.Reset()
 		callError(quiet)
 		if buf.Len() != 0 {
