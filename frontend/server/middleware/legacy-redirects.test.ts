@@ -42,6 +42,7 @@ describe('legacy-redirects middleware', () => {
     [`/mentee/${ID}`, `/mentees/${ID}`],
     [`/mentee/${ID},${PROJECT}`, `/mentees/${ID}`],
     [`/mentee/${ID}%2C${PROJECT}`, `/mentees/${ID}`],
+    [`/MENTEE/${ID}%2c${PROJECT}/`, `/mentees/${ID}`],
     [`/mentor/${ID}`, `/mentors/${ID}`],
   ])('redirects the legacy page %s to %s', (from, to) => {
     handler(request(from));
@@ -114,6 +115,19 @@ describe('legacy-redirects middleware', () => {
     `/mentee/${ID}/extra`,
   ])('leaves %s alone', (path) => {
     handler(request(path));
+    expect(mockSendRedirect).not.toHaveBeenCalled();
+  });
+
+  it('ignores an over-long mentee segment without scanning it', () => {
+    const start = performance.now();
+    handler(request(`/mentee/${'%2C'.repeat(5000)}/extra`));
+    handler(request(`/mentee/${'%2C'.repeat(5000)}`));
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(mockSendRedirect).not.toHaveBeenCalled();
+  });
+
+  it('leaves a mentee path with no id alone', () => {
+    handler(request('/mentee/,abc'));
     expect(mockSendRedirect).not.toHaveBeenCalled();
   });
 

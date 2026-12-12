@@ -8,7 +8,8 @@ import { defineEventHandler, getRequestURL, sendRedirect } from 'h3';
 // Program ids are kept by the import, and both sites key mentees and mentors by user id.
 const RE_LEGACY_PROGRAM = /^\/project\/([^/]+)(?:\/.*)?$/;
 // Legacy mentee links can carry the program as a ",{projectId}" suffix.
-const RE_LEGACY_MENTEE = /^\/mentee\/([^/,]+?)(?:(?:,|%2C)[^/]*)?\/?$/i;
+const LEGACY_MENTEE_PREFIX = '/mentee/';
+const MAX_LEGACY_MENTEE_SEGMENT_LENGTH = 256;
 const RE_LEGACY_MENTOR = /^\/mentor\/([^/]+)\/?$/;
 // Signed-in flows with no page on the public site; their tokens are legacy-only, so the query is dropped.
 const RE_LEGACY_FLOW =
@@ -33,6 +34,23 @@ const SELF_SERVE_FLOWS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/mentee\/tasks\/?$/, '/mentorship/mentee/tasks'],
   [/^\/(?:mentee\/applications|project\/applied)\/?$/, '/mentorship/mentee'],
 ];
+
+// The mentee id of a legacy /mentee/{id}[,{projectId}] path, or undefined. Plain string
+// operations keep the cost linear in the path length, and over-long segments are ignored.
+export function legacyMenteeId(pathname: string): string | undefined {
+  if (!pathname.toLowerCase().startsWith(LEGACY_MENTEE_PREFIX)) return undefined;
+  let segment = pathname.slice(LEGACY_MENTEE_PREFIX.length);
+  if (segment.endsWith('/')) segment = segment.slice(0, -1);
+  if (!segment || segment.length > MAX_LEGACY_MENTEE_SEGMENT_LENGTH || segment.includes('/')) {
+    return undefined;
+  }
+  if (segment.startsWith(',')) return undefined;
+  const separators = [segment.indexOf(','), segment.toLowerCase().indexOf('%2c', 1)].filter(
+    (index) => index !== -1,
+  );
+  const id = separators.length ? segment.slice(0, Math.min(...separators)) : segment;
+  return id || undefined;
+}
 
 // The Self Serve path a legacy signed-in link maps to, or undefined when it has none.
 function selfServePath(pathname: string, searchParams: URLSearchParams): string | undefined {
@@ -64,8 +82,8 @@ export default defineEventHandler((event) => {
 
   const program = RE_LEGACY_PROGRAM.exec(pathname);
   if (program) return sendRedirect(event, `/programs/${program[1]}${search}`, 301);
-  const mentee = RE_LEGACY_MENTEE.exec(pathname);
-  if (mentee) return sendRedirect(event, `/mentees/${mentee[1]}${search}`, 301);
+  const menteeId = legacyMenteeId(pathname);
+  if (menteeId) return sendRedirect(event, `/mentees/${menteeId}${search}`, 301);
   const mentor = RE_LEGACY_MENTOR.exec(pathname);
   if (mentor) return sendRedirect(event, `/mentors/${mentor[1]}${search}`, 301);
 });
