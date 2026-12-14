@@ -8,7 +8,8 @@ start with `packages/`. They follow the survey of that repo. Reconfirm them on i
 starting.
 
 **Reads**: `GET /query/resources/history?v=1&parent=mentorship_program:<uid>&page_size=100` on
-lfx-v2-query-service, with the signed-in user's token ([read contract](https://github.com/linuxfoundation/lfx-v2-query-service/blob/main/docs/audit-history-query.md)).
+lfx-v2-query-service, narrowed when a filter is set by `type`, `filters_or=action:...`,
+`date_field=occurred_at`, `date_from` and `date_to` ("Filters" below), with the signed-in user's token ([read contract](https://github.com/linuxfoundation/lfx-v2-query-service/blob/main/docs/audit-history-query.md)).
 It does not read any Mentorship REST endpoint.
 
 ## Access
@@ -37,9 +38,14 @@ caller is not an `auditor` for, so a mentor would see an empty tab. Self Serve t
 |---|---|---|
 | Route | `server/routes/mentorship-admin.route.ts` | `GET /api/mentorship/admin/programs/:programId/activity` |
 | Controller | `server/controllers/mentorship-admin.controller.ts` | `requireUuidParam`, `logger.startOperation`/`success`, bare `next(error)` |
-| Service | `server/services/mentorship-admin.service.ts` | Pages through query-service with `microserviceProxy.proxyRequest(req, 'LFX_V2_SERVICE', '/query/resources/history', 'GET', {parent, page_size: 100, page_token})`, using the user's token (never M2M). Follows `page_token` until it is absent, then reverses the list. Resolves member display names (below). Returns `MentorshipProgramActivity[]` |
+| Service | `server/services/mentorship-activity.service.ts` | Pages through query-service with `microserviceProxy.proxyRequest(req, 'LFX_V2_SERVICE', '/query/resources/history', 'GET', {parent, page_size: 100, page_token, ...filters})`, using the user's token (never M2M). The filters are `type` and `filters_or` from the chosen action and `date_field`/`date_from`/`date_to` from the range. Follows `page_token` until it is absent (at most 50 pages, then `truncated: true`), keeps the rows with the chosen label, then reverses the list. Resolves member display names (below). Returns `MentorshipProgramActivity[]` |
 
-**Response**: `{ data: MentorshipProgramActivity[] }`, newest first. Errors:
+**Validation**: the controller accepts `action` only as a value of `MENTORSHIP_ACTIVITY_ACTION_FILTERS` (a label of mapping
+rule 2, never a hidden self-service label), and `from` and `to` only as RFC 3339 instants with an offset, a real calendar date
+and time, and at most millisecond precision, with `from` no later than `to`. Anything else, or a repeated parameter, is a 400
+before any upstream call. Only the normalized values reach query-service.
+
+**Response**: `{ data: MentorshipProgramActivity[], truncated?: true }`, newest first. Errors:
 
 | Upstream response | Route response |
 |---|---|
@@ -154,7 +160,7 @@ username. Actor names are **not** looked up: query-service already returns
 
 | Suite | Covers |
 |---|---|
-| `yarn workspace @lfx-one/shared test` | the actor, label, diff and hiding functions, including the email-invite decline and an admin acting on themself |
-| `yarn test:server` | the routes and controller: the auditor check (403 and `canView: false`), paging across `page_token`, reversal, upstream 503, name lookup failure keeping the username, a null username named "Email invitation" |
-| `yarn test:app` | the tab with mocked service: states, "Load more", the flag off hiding the tab; the order assertion in `mentorship.utils.spec.ts` |
-| `yarn e2e` | `mentorship-admin-program-activity.spec.ts` and `-robust.spec.ts` with stubbed history, synthetic fixtures only |
+| `yarn workspace @lfx-one/shared test` | the actor, label, diff and hiding functions, including the email-invite decline and an admin acting on themself; the `text` kind for the description and `project_uid` as `changed-only`; every filter option resolving to its type, label and upstream actions |
+| `yarn test:server` | the routes and controller: the auditor check (403 and `canView: false`), paging across `page_token`, reversal, the page cap with `truncated`, upstream 503, name lookup failure keeping the username, a null username named "Email invitation"; the filters narrowing the upstream query, label-exact filtering of a term deletion (`updated`, status `deleted`) and a removed mentor (`updated` or `deleted`), and a 400 for each invalid `action`, `from` or `to` |
+| `yarn test:app` | the tab with mocked service: states (including no filter match), "Load more", changes collapsed by default, the filters calling the service, the flag off hiding the tab; the order assertion in `mentorship.utils.spec.ts` |
+| `yarn e2e` | `mentorship-admin-program-activity.spec.ts` and `-robust.spec.ts` with stubbed history, synthetic fixtures only, including an action filter and a date range |

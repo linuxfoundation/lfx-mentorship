@@ -55,8 +55,16 @@ listed, newest first, each with the first admin's name, the time, and the old an
    Activity tab is opened, **Then** each of those changes is listed with that admin as the actor.
 4. **Given** a term closes automatically because its end date passed, **When** the Activity tab is
    opened, **Then** the closing is listed with "System" as the actor.
-5. **Given** an admin changes the program description, the logo, or a task template, **When** the
-   entry is shown, **Then** it says that field changed without showing the old and new content.
+5. **Given** an admin changes the logo or a task template, **When** the entry is shown, **Then** it
+   says that field changed without showing the old and new content.
+5a. **Given** an admin changes the program description, **When** the admin expands the entry's
+   changes, **Then** it shows the old and new description side by side, as plain text.
+5b. **Given** any edit, **When** the Activity tab is opened, **Then** the entry's changes start
+   collapsed behind "Show changes".
+5c. **Given** the admin picks an action such as "Closed" (term) and a date range, **When** the tab
+   reloads, **Then** it lists only entries with that label in that range, including a term deleted
+   or a mentor removed through a status change; with no match, it shows "No activity matches these
+   filters" and a way to clear them.
 6. **Given** an admin adds two skills and removes one, **When** the entry is shown, **Then** it lists
    the skills added and the skill removed.
 7. **Given** a mentor, a mentee, or a signed-in user with no role on the program, **When** they try

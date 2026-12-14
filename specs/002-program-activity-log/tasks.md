@@ -228,7 +228,7 @@ empty Activity tab. Every story depends on these.
   `GET /api/mentorship/admin/programs/:programId/activity/access` across the three files:
   - `lfx-self-serve: apps/lfx-one/src/server/routes/mentorship-admin.route.ts`;
   - `apps/lfx-one/src/server/controllers/mentorship-admin.controller.ts`;
-  - `apps/lfx-one/src/server/services/mentorship-admin.service.ts`.
+  - `apps/lfx-one/src/server/services/mentorship-activity.service.ts` (new).
 
   Both check `mentorship_program:<uid>#auditor` for the user with
   `AccessCheckService.checkSingleAccessStrict`, following contracts/activity-tab.md "Access":
@@ -237,11 +237,16 @@ empty Activity tab. Every story depends on these.
     check fails.
 
   The `activity` route uses `requireUuidParam` and `microserviceProxy.proxyRequest(req, 'LFX_V2_SERVICE',
-  '/query/resources/history', 'GET', {parent, page_size: 100, page_token})` with the user's
-  token. It follows `page_token` to the end, reverses the list, and maps upstream errors to
-  custom error classes. Mapping events to rows is delegated to shared utils. Add specs alongside
-  each file
-- [ ] T025 [P] Add `getProgramActivity(programId)` and `getProgramActivityAccess(programId)` to
+  '/query/resources/history', 'GET', {parent, page_size: 100, page_token, ...filters})` with the user's
+  token. It accepts `action`, `from` and `to` and validates them as contracts/activity-tab.md
+  "Validation" says (400 otherwise), narrows the upstream query by `type`, `filters_or` and
+  `date_field`/`date_from`/`date_to`, follows `page_token` to the end (at most 50 pages, then
+  `truncated: true`), keeps the rows with the chosen label, reverses the list, and lets upstream
+  errors through as custom error classes. Mapping events to rows is delegated to shared utils. Add
+  specs alongside each file
+- [ ] T025 [P] Add `getProgramActivity(programId, query)` (`query`: `MentorshipActivityQuery`, the
+  action and the range as RFC 3339 instants from the user's local dates) and
+  `getProgramActivityAccess(programId)` to
   `lfx-self-serve: apps/lfx-one/src/app/shared/services/mentorship-admin.service.ts`, with
   `logFailure`
 - [ ] T026 Create the `ActivityTabComponent` in
@@ -394,7 +399,8 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
     a run records one `mutation` per closed term with the service actor, and nothing while
     paused. This needs T037.
 - [ ] T040 [P] [US1] Add the program and term label functions and the field-diff function
-  (`value`, `changed-only`, `set`; locale dates such as "Applications close: Jan 10 → Jan 24")
+  (`value`, `text`, `changed-only`, `set`; locale dates such as "Applications close: Jan 10 → Jan 24";
+  the description as `text`, its HTML converted to plain text; `project_uid` as `changed-only`)
   from mapping rules 2 and 3 in contracts/activity-tab.md to
   `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`. Skip any entry with no
   `content` before mapping (mapping rule 0). Cover them in `mentorship.utils.spec.ts`, including
@@ -415,7 +421,9 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - a program edit with old → new values;
   - a term closed by "System";
   - the tab absent with the flag off;
-  - the tab absent when the access route returns `canView: false`, as for a mentor.
+  - the tab absent when the access route returns `canView: false`, as for a mentor;
+  - changes collapsed by default, and a description edit shown side by side when expanded;
+  - an action filter and a date range, and the no-match state with "Clear filters".
 
 **Checkpoint**: Story 1 works on its own: the backend publishes program and term history, and
 the tab shows it.
