@@ -49,7 +49,7 @@ there and are not repeated here.
 - [X] T002 Add the indexer SDK `github.com/linuxfoundation/lfx-v2-indexer-service/pkg/types`,
   pinned to the reviewed commit (research R3), in `backend/go.mod` and `backend/go.sum`. Check the
   module path and commit with Jordan Evans, and run `make build`
-- [ ] T003 [P] Add the `MENTORSHIP_ACTIVITY_LOG` flag (`mentorship-activity-log`, default off, UI
+- [ ] T003 [P] Add the `MENTORSHIP_ACTIVITY_LOG_FLAG` flag (`mentorship-activity-log`, default off, UI
   and server) with the house-style doc comment in
   `lfx-self-serve: packages/shared/src/constants/feature-flags.constants.ts`
 
@@ -213,9 +213,9 @@ empty Activity tab. Every story depends on these.
   contracts/activity-tab.md to
   `lfx-self-serve: packages/shared/src/interfaces/mentorship-activity.interface.ts`, and export them
   from the interfaces index. Make `countKey` optional on the program-detail tab type
-- [ ] T022 [P] Add to `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts`:
-  - the `{ value: 'activity', label: 'Activity' }` entry last, after `terms`, in
-    `MENTORSHIP_PROGRAM_DETAIL_TABS`;
+- [ ] T022 [P] Add to `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts` the
+  `{ value: 'activity', label: 'Activity' }` entry last, after `terms`, in
+  `MENTORSHIP_PROGRAM_DETAIL_TABS`. Add to `packages/shared/src/constants/mentorship-activity.constants.ts`:
   - `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, a placeholder until #506 fixes the client name;
   - the field-label map;
   - the long-text field list.
@@ -266,7 +266,7 @@ empty Activity tab. Every story depends on these.
   - when the flag is on, call `getProgramActivityAccess` once per program. A mentor reaches
     this page through the `manager` relation, but is not an `auditor`, so a mentor never sees
     the tab (spec Story 1, scenario 7);
-  - filter the tab list by `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG, false)`
+  - filter the tab list by `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG_FLAG, false)`
     and the access result in `packages/shared/src/utils/mentorship.utils.ts`
     (`getMentorshipProgramDetailTabs`). A failed access check hides the tab;
   - have `components/program-detail-header/` render a tab with no count badge;
@@ -618,7 +618,7 @@ value as `before`.
   - agree with Jordan Evans what issues and refreshes the relay's Heimdall service token;
   - build it in the repo he names;
   - set the final client name in `AUDIT_SERVICE_ACTOR` and
-    `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts`
+    `lfx-self-serve: packages/shared/src/constants/mentorship-activity.constants.ts`
     (`MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`);
   - record the outcome in `docs/activity-log.md`.
 - [ ] T065 #502: add Mentorship as a publisher (principal from T064, `can_attest_actors`, origins

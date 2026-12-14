@@ -180,8 +180,8 @@ docs/activity-log.md                       # from PR #504, plus coverage start a
 ```text
 packages/shared/src/
 ├── constants/feature-flags.constants.ts   # + MENTORSHIP_ACTIVITY_LOG_FLAG
-├── constants/mentorship.constants.ts      # + Activity tab entry, field labels
-├── constants/mentorship-activity.constants.ts    # new: system actor ref, labels, action filters
+├── constants/mentorship.constants.ts      # + Activity tab entry
+├── constants/mentorship-activity.constants.ts    # new: system actor ref, labels, action filters, field labels
 ├── interfaces/mentorship-activity.interface.ts   # new: history types, MentorshipProgramActivity, field change
 └── utils/mentorship-activity.utils.ts     # new: actor, label, diff and hiding functions
 apps/lfx-one/src/

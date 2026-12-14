@@ -75,9 +75,9 @@ username. Actor names are **not** looked up: query-service already returns
 |---|---|
 | `MentorshipProgramActivity`: `{ id, occurredAt, subject, objectName, action, label, actor: { kind: 'person' \| 'service' \| 'system', displayName, avatarUrl }, changes: FieldChange[] }` | `interfaces/mentorship-activity.interface.ts` |
 | `FieldChange`: `{ field, label, kind: 'value' \| 'text' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
-| `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship.constants.ts` |
-| Field labels and the long-text field list | `constants/mentorship.constants.ts` |
-| `MENTORSHIP_ACTIVITY_LOG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
+| `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship-activity.constants.ts` |
+| Field labels and the long-text field list | `constants/mentorship-activity.constants.ts` |
+| `MENTORSHIP_ACTIVITY_LOG_FLAG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
 | A new entry `{ value: 'activity', label: 'Activity' }` placed last, after `terms`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
 
 ## Mapping rules (pure functions in `packages/shared/src/utils/mentorship-activity.utils.ts`)
@@ -170,7 +170,7 @@ username. Actor names are **not** looked up: query-service already returns
   the newest entries are always reachable. The cap stays because one program's history is far
   smaller today; reading without a limit would make every filter change unbounded.
 - **Feature flag and access**: `program-detail.component` adds the tab only when
-  `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG, false)` is true and the `access`
+  `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG_FLAG, false)` is true and the `access`
   route returns `canView: true`. The header must accept a tab without `countKey`.
 - **Test IDs**: `mentorship-activity-tab-*`.
 

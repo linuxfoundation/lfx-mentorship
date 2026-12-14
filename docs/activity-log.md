@@ -99,7 +99,9 @@ Serve, newest first and grouped by day. It shows admin actions only:
   by type, action and date, and Self Serve's server keeps the matching labels.
 - The history endpoint returns oldest first. Until it has a sort option, the
   tab loads the program's whole history and reverses it. A program has few
-  events in this phase.
+  events in this phase. The read stops at 50 pages (5,000 entries), which
+  leaves out the newest ones; the tab then shows a notice asking for a
+  narrower date range, which query-service applies before paging.
 - Four changes are recorded but not shown: a mentor asks to join, withdraws,
   or accepts or declines an invite. The tab hides a `mentor` event only when
   the actor is that mentor and the change is one of these four. An admin who
