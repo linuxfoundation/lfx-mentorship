@@ -49,8 +49,8 @@ there and are not repeated here.
 - [X] T002 Add the indexer SDK `github.com/linuxfoundation/lfx-v2-indexer-service/pkg/types`,
   pinned to the reviewed commit (research R3), in `backend/go.mod` and `backend/go.sum`. Check the
   module path and commit with Jordan Evans, and run `make build`
-- [ ] T003 [P] Add the `MENTORSHIP_ACTIVITY_LOG_FLAG` flag (`mentorship-activity-log`, default off, UI
-  and server) with the house-style doc comment in
+- [X] T003 [P] Add the `MENTORSHIP_ACTIVITY_LOG_FLAG` flag (`mentorship-activity-log`, default off,
+  gating the tab in the browser only) with the house-style doc comment in
   `lfx-self-serve: packages/shared/src/constants/feature-flags.constants.ts`
 
 ---
@@ -209,22 +209,22 @@ empty Activity tab. Every story depends on these.
 
 ### lfx-self-serve: the empty Activity tab
 
-- [ ] T021 [P] Add the `MentorshipProgramActivity` and `FieldChange` interfaces from
+- [X] T021 [P] Add the `MentorshipProgramActivity` and `FieldChange` interfaces from
   contracts/activity-tab.md to
   `lfx-self-serve: packages/shared/src/interfaces/mentorship-activity.interface.ts`, and export them
   from the interfaces index. Make `countKey` optional on the program-detail tab type
-- [ ] T022 [P] Add to `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts` the
+- [X] T022 [P] Add to `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts` the
   `{ value: 'activity', label: 'Activity' }` entry last, after `terms`, in
   `MENTORSHIP_PROGRAM_DETAIL_TABS`. Add to `packages/shared/src/constants/mentorship-activity.constants.ts`:
   - `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, a placeholder until #506 fixes the client name;
   - the field-label map;
   - the long-text field list.
-- [ ] T023 Add `getMentorshipActivityActor` to
+- [X] T023 Add `getMentorshipActivityActor` to
   `lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts`, following mapping rule 1 in
   contracts/activity-tab.md: system ref → "System", other service → client name, person →
   `actor_profile.name`, then username, then principal (clarification Q1). Cover it in
   `mentorship-activity.utils.spec.ts`
-- [ ] T024 Add `GET /api/mentorship/admin/programs/:programId/activity` and
+- [X] T024 Add `GET /api/mentorship/admin/programs/:programId/activity` and
   `GET /api/mentorship/admin/programs/:programId/activity/access` across the three files:
   - `lfx-self-serve: apps/lfx-one/src/server/routes/mentorship-admin.route.ts`;
   - `apps/lfx-one/src/server/controllers/mentorship-admin.controller.ts`;
@@ -244,12 +244,12 @@ empty Activity tab. Every story depends on these.
   `truncated: true`), keeps the rows with the chosen label, reverses the list, and lets upstream
   errors through as custom error classes. Mapping events to rows is delegated to shared utils. Add
   specs alongside each file
-- [ ] T025 [P] Add `getProgramActivity(programId, query)` (`query`: `MentorshipActivityQuery`, the
+- [X] T025 [P] Add `getProgramActivity(programId, query)` (`query`: `MentorshipActivityQuery`, the
   action and the range as RFC 3339 instants from the user's local dates) and
   `getProgramActivityAccess(programId)` to
   `lfx-self-serve: apps/lfx-one/src/app/shared/services/mentorship-admin.service.ts`, with
   `logFailure`
-- [ ] T026 Create the `ActivityTabComponent` in
+- [X] T026 Create the `ActivityTabComponent` in
   `lfx-self-serve: apps/lfx-one/src/app/modules/mentorship/admin/program-detail/components/activity-tab/`
   (ts, html, spec). Model it on `mentors-tab.component.ts`:
   - `input.required` `programId`, OnPush, `toObservable` → `switchMap` → `catchError` →
@@ -260,7 +260,7 @@ empty Activity tab. Every story depends on these.
     default, the action and date filters (contracts/activity-tab.md "Filters");
   - "Load more" over the loaded list, 100 at a time;
   - `data-testid` values `mentorship-activity-tab-*`.
-- [ ] T027 Show the tab only when the flag is on **and** the viewer can read the history:
+- [X] T027 Show the tab only when the flag is on **and** the viewer can read the history:
   - add `@case ('activity')` in
     `lfx-self-serve: apps/lfx-one/src/app/modules/mentorship/admin/program-detail/program-detail.component.{ts,html}`;
   - when the flag is on, call `getProgramActivityAccess` once per program. A mentor reaches
@@ -399,7 +399,7 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - extend `backend/internal/infrastructure/db/term_status_integration_test.go`: with capture on,
     a run records one `mutation` per closed term with the service actor, and nothing while
     paused. This needs T037.
-- [ ] T040 [P] [US1] Add the program and term label functions and the field-diff function
+- [X] T040 [P] [US1] Add the program and term label functions and the field-diff function
   (`value`, `text`, `changed-only`, `set`; locale dates such as "Applications close: Jan 10 → Jan 24";
   the description as `text`, its HTML converted to plain text; `project_uid` as `changed-only`)
   from mapping rules 2 and 3 in contracts/activity-tab.md to
@@ -407,10 +407,10 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   `content` before mapping (mapping rule 0). Cover them in `mentorship-activity.utils.spec.ts`, including
   an unknown status shown raw, an entry with no `content` producing no row, and a
   "Technologies" (`industry`) edit shown as technologies added and removed
-- [ ] T041 [US1] Map program and term events to `MentorshipProgramActivity` rows with T040 in
+- [X] T041 [US1] Map program and term events to `MentorshipProgramActivity` rows with T040 in
   `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-activity.service.ts`, extending its
   spec
-- [ ] T042 [US1] Render the field changes and actor in
+- [X] T042 [US1] Render the field changes and actor in
   `lfx-self-serve: apps/lfx-one/src/app/modules/mentorship/admin/program-detail/components/activity-tab/activity-tab.component.html`,
   and cover a program edit and a "System" term close in `activity-tab.component.spec.ts`. Also
   cover a pre-existing program with no changes since go-live: the tab shows its empty state
@@ -497,7 +497,7 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
 - [X] T052 [US2] Extend the `ProgramRepository.Delete` cascade from T038 in
   `backend/internal/infrastructure/db/program_repository.go` to snapshot every member and record
   its `deleted` mutation before the `DELETE`
-- [ ] T053 [P] [US2] Add the member label function (the status-transition table in data-model.md
+- [X] T053 [P] [US2] Add the member label function (the status-transition table in data-model.md
   "How the tab reads membership events") and the hiding rule (mapping rule 4 in
   contracts/activity-tab.md) to `lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts`.
   A member with no username is named "Email invitation" (contracts/activity-tab.md, rule 5).
@@ -515,7 +515,7 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   - a superseded email invitation (deleted by the admin who invites the LF account) shows as
     "Removed" for "Email invitation";
   - a `program_admin` event is never hidden.
-- [ ] T054 [US2] In `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-activity.service.ts`:
+- [X] T054 [US2] In `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-activity.service.ts`:
   - map member events with T053;
   - resolve member display names from snapshot usernames with the batch pattern in
     `FormationService.enrichFormationUserRefs` (`settleInBatches`,
