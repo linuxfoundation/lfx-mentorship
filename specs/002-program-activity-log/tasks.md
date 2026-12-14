@@ -415,7 +415,7 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   and cover a program edit and a "System" term close in `activity-tab.component.spec.ts`. Also
   cover a pre-existing program with no changes since go-live: the tab shows its empty state
   (spec Story 3, scenario 2)
-- [x] T043 [US1] Add Playwright specs
+- [ ] T043 [US1] Add Playwright specs
   `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and
   `e2e/mentorship-admin-program-activity-robust.spec.ts`, with stubbed history in
   `e2e/helpers/mentorship-admin-program.helper.ts` and synthetic fixtures only. Cover:
@@ -425,6 +425,10 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   - the tab absent when the access route returns `canView: false`, as for a mentor;
   - changes collapsed by default, and a description edit shown side by side when expanded;
   - an action filter and a date range, and the no-match state with "Clear filters".
+
+  linuxfoundation/lfx-self-serve#7175 covers all of these except the date range: its specs
+  only check that the date filter renders. Remaining: pick a range in the browser and check
+  the `from`/`to` the tab sends.
 
 **Checkpoint**: Story 1 works on its own: the backend publishes program and term history, and
 the tab shows it.
@@ -523,8 +527,13 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
     it is shown as "Email invitation".
 
   In the spec, a failed lookup keeps the username
-- [x] T055 [US2] Extend `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and its
+- [ ] T055 [US2] Extend `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and its
   `-robust` spec with member scenarios: invite shown, withdraw hidden, email-invite decline shown
+
+  linuxfoundation/lfx-self-serve#7175 covers "invite shown" only. Remaining: "withdraw hidden"
+  and "email-invite decline shown". The history is stubbed at the Self Serve server's route,
+  which already drops hidden rows, so "withdraw hidden" needs a stub at query-service or stays
+  with the server's unit tests.
 
 **Checkpoint**: Stories 1 and 2 both work. Membership history is visible, without the mentors'
 own actions.
