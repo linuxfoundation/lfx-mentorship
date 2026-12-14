@@ -415,7 +415,7 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   and cover a program edit and a "System" term close in `activity-tab.component.spec.ts`. Also
   cover a pre-existing program with no changes since go-live: the tab shows its empty state
   (spec Story 3, scenario 2)
-- [ ] T043 [US1] Add Playwright specs
+- [x] T043 [US1] Add Playwright specs
   `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and
   `e2e/mentorship-admin-program-activity-robust.spec.ts`, with stubbed history in
   `e2e/helpers/mentorship-admin-program.helper.ts` and synthetic fixtures only. Cover:
@@ -523,7 +523,7 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
     it is shown as "Email invitation".
 
   In the spec, a failed lookup keeps the username
-- [ ] T055 [US2] Extend `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and its
+- [x] T055 [US2] Extend `lfx-self-serve: e2e/mentorship-admin-program-activity.spec.ts` and its
   `-robust` spec with member scenarios: invite shown, withdraw hidden, email-invite decline shown
 
 **Checkpoint**: Stories 1 and 2 both work. Membership history is visible, without the mentors'
@@ -614,9 +614,13 @@ value as `before`.
     lfx-v2-indexer-service as the consumer, as in
     `specs/002-program-activity-log/contracts/audit-events.md`;
   - repeat the migration rollback plan from research R16.
-- [ ] T064 #506, platform side:
-  - agree with Jordan Evans what issues and refreshes the relay's Heimdall service token;
-  - build it in the repo he names;
+- [ ] T064 #506, platform side. Agreed with Jordan Evans on 2026-12-14: Heimdall mints the
+  relay's service token and the relay asks Heimdall for a fresh one as it needs it (no token
+  file). The token lives a few minutes; a delivery that fails on it is retried later with a new
+  one. The client is `lfx-mentorship@clients`, following `<backend repo name>@clients`.
+  - add token minting to Heimdall with the platform team;
+  - switch the relay from the token file to fetching and caching a Heimdall token, and update
+    research R11 and R12, contracts/configuration.md and the chart's `audit.tokenSecretName`;
   - set the final client name in `AUDIT_SERVICE_ACTOR` and
     `lfx-self-serve: packages/shared/src/constants/mentorship-activity.constants.ts`
     (`MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`);
@@ -627,9 +631,9 @@ value as `before`.
   - **Stage the grants per environment.** The indexer refuses to start when a policy grants
     `mutation` or `reindex` for a type that is not in its `audit.requiredTypes`.
     `custom-resources/lfx-v2-indexer-service/AuditPolicyConfigMap.yaml` is one file for dev and
-    prod, so adding the grants there for dev's cutover would block prod indexer restarts. Agree
-    with Jordan Evans how to scope the policy per environment (separate ConfigMaps, or values per
-    environment). Each environment's grants then land in the same change as its
+    prod, so adding the grants there for dev's cutover would block prod indexer restarts. Jordan
+    Evans chose separate ConfigMaps per environment: dev gets `lfx-v2-indexer-audit-policy-dev`
+    (linuxfoundation/lfx-v2-argocd#2403). Each environment's grants then land in the same change as its
     `audit.requiredTypes`, after every replica can roll (research R16);
   - before merging, confirm with Product that none of the excluded program fields (`color`,
     `lfid`, `discover_sort_rank`) is edited in Self Serve (research R10).
