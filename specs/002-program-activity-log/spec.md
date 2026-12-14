@@ -55,8 +55,18 @@ listed, newest first, each with the first admin's name, the time, and the old an
    Activity tab is opened, **Then** each of those changes is listed with that admin as the actor.
 4. **Given** a term closes automatically because its end date passed, **When** the Activity tab is
    opened, **Then** the closing is listed with "System" as the actor.
-5. **Given** an admin changes the program description, the logo, or a task template, **When** the
-   entry is shown, **Then** it says that field changed without showing the old and new content.
+5. **Given** an admin changes the logo or a task template, **When** the entry is shown, **Then** it
+   says that field changed without showing the old and new content.
+   - **Given** an admin changes the program description, **When** the admin expands the entry's
+     changes, **Then** it shows the old and new description side by side, as plain text.
+   - **Given** any edit, **When** the Activity tab is opened, **Then** the entry's changes start
+     collapsed behind "Show changes".
+   - **Given** the admin picks an action and a date range, **When** the tab reloads, **Then** it
+     lists only entries with exactly that label, for that object, in that range. For example,
+     "Closed" under Term lists term closings only; "Deleted" under Term includes a term deleted
+     through a status change; "Removed" under Mentor or Program Admin includes both a deleted
+     membership and an active mentor moved to withdrawn. With no match, it shows "No activity
+     matches these filters" and a way to clear them.
 6. **Given** an admin adds two skills and removes one, **When** the entry is shown, **Then** it lists
    the skills added and the skill removed.
 7. **Given** a mentor, a mentee, or a signed-in user with no role on the program, **When** they try
@@ -183,14 +193,20 @@ value from before go-live as the old value.
 
 **Viewing**
 
-- **FR-009**: The program admin page MUST offer an **Activity** tab next to **Mentors**. It lists
+- **FR-009**: The program admin page MUST offer an **Activity** tab, last, after **Terms**. It lists
   the program's history newest first, and each entry shows the actor, the time, the object (the
   program, a named term, or a named member) and the action. A person is shown by the name in their
   LFX profile, or by their LF username when no name is available. A service is shown by its client
   name, and automatic term closing is shown as "System".
-- **FR-010**: An edit MUST name each changed field with its old and new value. Exceptions: long text
-  (description, code of conduct, task templates) and the logo show only that they changed. Skills
-  and technologies show what was added and removed.
+- **FR-010**: An edit MUST name each changed field with its old and new value, behind a "Show
+  changes" toggle that starts collapsed. Exceptions: the description shows its full text before and
+  after, as plain text; the code of conduct, task templates, the logo and the project show only that
+  they changed. Skills and technologies show what was added and removed.
+- **FR-010a**: The tab MUST let the viewer filter by action (one label, grouped by program, term,
+  and mentor or Program Admin) and by date range. Filtering happens on the server: query-service
+  narrows by object type, action and date, and Self Serve's server keeps only the rows with the
+  chosen label. A filter with no match shows its own empty state, with a way to clear the filters
+  (design approved 2026-12-14).
 - **FR-011**: The tab MUST hide a membership entry only when all of these hold: the entry concerns
   a mentor, the actor is that mentor (matched by LF username), and the action is asking to join,
   withdrawing, or accepting or declining an invitation. An entry whose member has no LF username

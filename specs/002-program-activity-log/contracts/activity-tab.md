@@ -8,7 +8,8 @@ start with `packages/`. They follow the survey of that repo. Reconfirm them on i
 starting.
 
 **Reads**: `GET /query/resources/history?v=1&parent=mentorship_program:<uid>&page_size=100` on
-lfx-v2-query-service, with the signed-in user's token ([read contract](https://github.com/linuxfoundation/lfx-v2-query-service/blob/main/docs/audit-history-query.md)).
+lfx-v2-query-service, narrowed when a filter is set by `type`, `filters_or=action:...`,
+`date_field=occurred_at`, `date_from` and `date_to` ("Filters" below), with the signed-in user's token ([read contract](https://github.com/linuxfoundation/lfx-v2-query-service/blob/main/docs/audit-history-query.md)).
 It does not read any Mentorship REST endpoint.
 
 ## Access
@@ -37,9 +38,25 @@ caller is not an `auditor` for, so a mentor would see an empty tab. Self Serve t
 |---|---|---|
 | Route | `server/routes/mentorship-admin.route.ts` | `GET /api/mentorship/admin/programs/:programId/activity` |
 | Controller | `server/controllers/mentorship-admin.controller.ts` | `requireUuidParam`, `logger.startOperation`/`success`, bare `next(error)` |
-| Service | `server/services/mentorship-admin.service.ts` | Pages through query-service with `microserviceProxy.proxyRequest(req, 'LFX_V2_SERVICE', '/query/resources/history', 'GET', {parent, page_size: 100, page_token})`, using the user's token (never M2M). Follows `page_token` until it is absent, then reverses the list. Resolves member display names (below). Returns `MentorshipProgramActivity[]` |
+| Service | `server/services/mentorship-activity.service.ts` | Pages through query-service with `microserviceProxy.proxyRequest(req, 'LFX_V2_SERVICE', '/query/resources/history', 'GET', {parent, page_size: 100, page_token, ...filters})`, using the user's token (never M2M). The filters are `type` and `filters_or` from the chosen action and `date_field`/`date_from`/`date_to` from the range. Follows `page_token` until it is absent (at most 50 pages, then `truncated: true`), keeps the rows with the chosen label, then reverses the list. Resolves member display names (below). Returns `MentorshipProgramActivity[]` |
 
-**Response**: `{ data: MentorshipProgramActivity[] }`, newest first. Errors:
+**Action filter values**: the request value names the object and the label, so the same label under two objects ("Created",
+"Edited") stays distinct. `MENTORSHIP_ACTIVITY_ACTION_FILTERS` in `packages/shared/src/constants/` holds this table:
+
+| Group | Values (`action=`) | Upstream `type` | Upstream actions (`filters_or`) |
+|---|---|---|---|
+| Program | `program-created`; `program-edited`, `-approved`, `-rejected`, `-hidden`, `-unhidden`, `-archived` | `mentorship_program` | `created`; the rest `updated` |
+| Term | `term-created`; `term-edited`, `-closed`, `-reopened`; `term-deleted` | `mentorship_program_term` | `created`; `updated`; `updated` and `deleted` |
+| Mentor or Program Admin | `member-invited`, `-added`; `member-request-approved`, `-request-declined`; `member-removed` | `mentorship_program_member` | `created`; `updated`; `updated` and `deleted` |
+
+Each value's label is the text after the group, as mapping rule 2 words it ("Request approved"). The server keeps the rows of
+that type whose label is exactly that label. The hidden self-service labels have no value.
+
+**Validation**: the controller accepts `action` only as one of the values above, and `from` and `to` only as RFC 3339 instants with an offset, a real calendar date
+and time, and at most millisecond precision, with `from` no later than `to`. Anything else, or a repeated parameter, is a 400
+before any upstream call. Only the normalized values reach query-service.
+
+**Response**: `{ data: MentorshipProgramActivity[], truncated?: true }`, newest first. Errors:
 
 | Upstream response | Route response |
 |---|---|
@@ -56,14 +73,14 @@ username. Actor names are **not** looked up: query-service already returns
 
 | Item | File |
 |---|---|
-| `MentorshipProgramActivity`: `{ id, occurredAt, objectType, objectName, action, label, actor: { kind: 'person' \| 'service' \| 'system', displayName }, changes: FieldChange[] }` | `interfaces/mentorship-admin.interface.ts` |
-| `FieldChange`: `{ field, label, kind: 'value' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
-| `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship.constants.ts` |
-| Field labels and the long-text field list | `constants/mentorship.constants.ts` |
-| `MENTORSHIP_ACTIVITY_LOG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
-| A new entry `{ value: 'activity', label: 'Activity' }` placed after `mentors`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
+| `MentorshipProgramActivity`: `{ id, occurredAt, subject, objectName, action, label, actor: { kind: 'person' \| 'service' \| 'system', displayName, avatarUrl }, changes: FieldChange[] }` | `interfaces/mentorship-activity.interface.ts` |
+| `FieldChange`: `{ field, label, kind: 'value' \| 'text' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
+| `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship-activity.constants.ts` |
+| Field labels and the long-text field list | `constants/mentorship-activity.constants.ts` |
+| `MENTORSHIP_ACTIVITY_LOG_FLAG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
+| A new entry `{ value: 'activity', label: 'Activity' }` placed last, after `terms`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
 
-## Mapping rules (pure functions in `packages/shared/src/utils/mentorship.utils.ts`)
+## Mapping rules (pure functions in `packages/shared/src/utils/mentorship-activity.utils.ts`)
 
 0. **Entries with no content**: skip any history entry with no `content` before mapping. Per the
    read contract, the endpoint returns only mutations and historical imports. A starting-state
@@ -95,7 +112,10 @@ username. Actor names are **not** looked up: query-service already returns
 
    An unknown status shows the raw value, never a guessed label.
 3. **Changes**: compare `content.before` and `content.after` field by field.
-   - `description`, `code_of_conduct`, `task_templates` and `logo_url` are `changed-only`.
+   - `description` is `text`: its full `before` and `after`, converted from the stored HTML to
+     plain text. History strings are never rendered as HTML.
+   - `code_of_conduct`, `task_templates`, `logo_url` and `project_uid` are `changed-only`.
+     The snapshot holds the project's ID, not its name, so a move reads "Project changed".
    - `skills` is `set`, with `added` and `removed`. So is `industry` (label "Technologies"),
      after splitting the stored comma-separated value the way Self Serve already does
      (`splitTechnologies`).
@@ -124,14 +144,33 @@ username. Actor names are **not** looked up: query-service already returns
   - OnPush;
   - `toObservable` → `switchMap` → `catchError` → `takeUntilDestroyed`;
   - `lfx-*` wrappers only.
-- **Rendering**: rows are precomputed in a `computed`. The timeline markup copies the Formation
-  History panel (`formation-item-drawer`): `lfx-person-avatar`, and `<time>` with a title and an
-  sr-only span.
+- **Rendering**: follows the approved design (2026-12-14). Rows are precomputed in a `computed`
+  and grouped under day headers ("Today", "Yesterday", then dates), one card per event:
+  `lfx-person-avatar` (initials when there is no photo, a gear for System), the actor, the label
+  and the object, and `<time>` with a title: relative today, the clock time on older days. An
+  edit's changes sit behind a "Show changes" toggle that starts collapsed. A description change
+  shows the before and after text side by side, with "Show full text".
 - **Paging**: the tab shows the newest 100 rows, and "Load more" reveals the next 100 from the
   already loaded list. The pattern comes from `org-easycla-activity-log.component.ts`.
-- **States**: loading, empty ("No activity yet"), unavailable (with a retry), and loaded.
+- **Filters**: an action select, grouped by object type (program, term, mentor or Program
+  Admin) with the labels of mapping rule 2, and a date range ("All time" by default). Each change
+  calls the `activity` route again with `action` and `from`/`to` query parameters. The route
+  narrows the query-service call by `type`, `filters`/`filters_or` (`action:...`) and
+  `date_field=occurred_at` with RFC 3339 bounds from the user's local dates, then keeps only the
+  rows with the chosen label. Several labels share one upstream action, so the label filter is
+  what makes the result exact: a term deletion arrives as `updated` (status `deleted`), and a
+  removed mentor as `updated` or `deleted`.
+- **States**: loading, empty ("No activity yet"), no match for the filters (with "Clear
+  filters"), unavailable (with a retry), and loaded.
+- **Truncated**: query-service returns history oldest first with no sort option, so a read that
+  stops at the 50-page cap (5,000 entries) is missing the newest ones. The route then answers
+  `truncated: true`, and the tab shows a notice above the list (or in place of "No activity
+  matches these filters"): "Only part of this program's history could be loaded. Narrow the date
+  range to see recent activity." A narrower range is applied by query-service before paging, so
+  the newest entries are always reachable. The cap stays because one program's history is far
+  smaller today; reading without a limit would make every filter change unbounded.
 - **Feature flag and access**: `program-detail.component` adds the tab only when
-  `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG, false)` is true and the `access`
+  `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG_FLAG, false)` is true and the `access`
   route returns `canView: true`. The header must accept a tab without `countKey`.
 - **Test IDs**: `mentorship-activity-tab-*`.
 
@@ -139,7 +178,7 @@ username. Actor names are **not** looked up: query-service already returns
 
 | Suite | Covers |
 |---|---|
-| `yarn workspace @lfx-one/shared test` | the actor, label, diff and hiding functions, including the email-invite decline and an admin acting on themself |
-| `yarn test:server` | the routes and controller: the auditor check (403 and `canView: false`), paging across `page_token`, reversal, upstream 503, name lookup failure keeping the username, a null username named "Email invitation" |
-| `yarn test:app` | the tab with mocked service: states, "Load more", the flag off hiding the tab; the order assertion in `mentorship.utils.spec.ts` |
-| `yarn e2e` | `mentorship-admin-program-activity.spec.ts` and `-robust.spec.ts` with stubbed history, synthetic fixtures only |
+| `yarn workspace @lfx-one/shared test` | the actor, label, diff and hiding functions, including the email-invite decline and an admin acting on themself; the `text` kind for the description and `project_uid` as `changed-only`; every filter option resolving to its type, label and upstream actions |
+| `yarn test:server` | the routes and controller: the auditor check (403 and `canView: false`), paging across `page_token`, reversal, the page cap with `truncated`, upstream 503, name lookup failure keeping the username, a null username named "Email invitation"; the filters narrowing the upstream query, label-exact filtering of a term deletion (`updated`, status `deleted`) and a removed mentor (`updated` or `deleted`), and a 400 for each invalid `action`, `from` or `to` |
+| `yarn test:app` | the tab with mocked service: states (including no filter match), the truncated notice with rows and with none, "Load more", changes collapsed by default, the filters calling the service, the flag off hiding the tab; the order assertion in `mentorship.utils.spec.ts` |
+| `yarn e2e` | `mentorship-admin-program-activity.spec.ts` and `-robust.spec.ts` with stubbed history, synthetic fixtures only, including an action filter and a date range |

@@ -179,12 +179,14 @@ docs/activity-log.md                       # from PR #504, plus coverage start a
 
 ```text
 packages/shared/src/
-├── constants/feature-flags.constants.ts   # + MENTORSHIP_ACTIVITY_LOG
-├── constants/mentorship.constants.ts      # + Activity tab entry, system actor ref, field labels
-├── interfaces/mentorship-admin.interface.ts  # + MentorshipProgramActivity, FieldChange
-└── utils/mentorship.utils.ts              # + actor, label, diff and hiding functions
+├── constants/feature-flags.constants.ts   # + MENTORSHIP_ACTIVITY_LOG_FLAG
+├── constants/mentorship.constants.ts      # + Activity tab entry
+├── constants/mentorship-activity.constants.ts    # new: system actor ref, labels, action filters, field labels
+├── interfaces/mentorship-activity.interface.ts   # new: history types, MentorshipProgramActivity, field change
+└── utils/mentorship-activity.utils.ts     # new: actor, label, diff and hiding functions
 apps/lfx-one/src/
-├── server/{routes,controllers,services}/mentorship-admin.*.ts   # + GET …/programs/:programId/activity
+├── server/{routes,controllers}/mentorship-admin.*.ts   # + GET …/programs/:programId/activity{,/access}
+├── server/services/mentorship-activity.service.ts      # new: access check, paging, filters, mapping, names
 └── app/modules/mentorship/admin/program-detail/
     ├── program-detail.component.{ts,html}  # + flagged @case 'activity'
     └── components/activity-tab/            # new component
