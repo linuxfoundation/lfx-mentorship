@@ -77,7 +77,7 @@ username. Actor names are **not** looked up: query-service already returns
 | `FieldChange`: `{ field, label, kind: 'value' \| 'text' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
 | `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship-activity.constants.ts` |
 | Field labels and the long-text field list | `constants/mentorship-activity.constants.ts` |
-| `MENTORSHIP_ACTIVITY_LOG_FLAG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
+| `MENTORSHIP_ACTIVITY_LOG_FLAG` feature flag (`mentorship-activity-log`), default off, gating the tab in the browser only, as `mentorship-enabled` gates the Mentorship sidebar; the routes stay open and the `auditor` check is the authorization boundary | `constants/feature-flags.constants.ts` |
 | A new entry `{ value: 'activity', label: 'Activity' }` placed last, after `terms`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
 
 ## Mapping rules (pure functions in `packages/shared/src/utils/mentorship-activity.utils.ts`)
