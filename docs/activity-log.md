@@ -244,7 +244,7 @@ unavoidable, add a backend command that goes through the audited write paths.
 Jordan Evans, 2026-12-07, in the review of this file and in
 [Slack](https://linuxfoundation.slack.com/archives/C04DWU3FVMW/p1796688096842379?thread_ts=1796182955.561639&cid=C04DWU3FVMW).
 
-1. **Relay credential.** We plan the token-file option from committee-audit.md:
+1. **Relay credential.** *Superseded on 2026-12-14, see below.* We planned the token-file option from committee-audit.md:
    a Heimdall service token mounted from a Secret. Nothing on the platform
    issues or refreshes such a token yet, and the platform team recommends
    against reusing the Heimdall signing key. A PR is welcome, so Mentorship
@@ -253,3 +253,17 @@ Jordan Evans, 2026-12-07, in the review of this file and in
 2. **Sort order.** The history endpoint returns oldest first and has no sort
    option. A PR that adds one is welcome. It is optional for us: the tab
    reverses the history itself.
+
+Update from Jordan Evans, 2026-12-14, in
+[#lfx-one-app-dev](https://linuxfoundation.slack.com/archives/C092UM0JHS9/p1797271721830079):
+
+- **Relay credential.** Heimdall mints the relay's service token, and the relay asks Heimdall
+  for a fresh one as it needs it; the token file is dropped. The token lives a few minutes, and
+  a delivery that fails on it is retried later with a new one. The client is
+  `lfx-mentorship@clients`. Jordan offered to help add token minting to Heimdall (#506).
+- **Indexer policy.** One ConfigMap per environment, so dev can be cut over before prod
+  (linuxfoundation/lfx-v2-argocd#2403).
+- **Publisher entry.** Confirmed as planned, including the bootstrap's `backfill` events
+  (action `updated`, no content, revision 1).
+- **Dev cutover.** Any time; give the platform team a heads-up before anything that breaks dev.
+  We check the applied revision metadata in the dev cluster ourselves.
