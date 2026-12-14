@@ -57,11 +57,11 @@ username. Actor names are **not** looked up: query-service already returns
 | Item | File |
 |---|---|
 | `MentorshipProgramActivity`: `{ id, occurredAt, objectType, objectName, action, label, actor: { kind: 'person' \| 'service' \| 'system', displayName }, changes: FieldChange[] }` | `interfaces/mentorship-admin.interface.ts` |
-| `FieldChange`: `{ field, label, kind: 'value' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
+| `FieldChange`: `{ field, label, kind: 'value' \| 'text' \| 'changed-only' \| 'set', before?, after?, added?, removed? }` | same |
 | `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, `service:<client>` from #506 | `constants/mentorship.constants.ts` |
 | Field labels and the long-text field list | `constants/mentorship.constants.ts` |
 | `MENTORSHIP_ACTIVITY_LOG` feature flag (`mentorship-activity-log`), default off, UI and server | `constants/feature-flags.constants.ts` |
-| A new entry `{ value: 'activity', label: 'Activity' }` placed after `mentors`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
+| A new entry `{ value: 'activity', label: 'Activity' }` placed last, after `terms`, with no count | `MENTORSHIP_PROGRAM_DETAIL_TABS` |
 
 ## Mapping rules (pure functions in `packages/shared/src/utils/mentorship.utils.ts`)
 
@@ -95,7 +95,10 @@ username. Actor names are **not** looked up: query-service already returns
 
    An unknown status shows the raw value, never a guessed label.
 3. **Changes**: compare `content.before` and `content.after` field by field.
-   - `description`, `code_of_conduct`, `task_templates` and `logo_url` are `changed-only`.
+   - `description` is `text`: its full `before` and `after`, converted from the stored HTML to
+     plain text. History strings are never rendered as HTML.
+   - `code_of_conduct`, `task_templates`, `logo_url` and `project_uid` are `changed-only`.
+     The snapshot holds the project's ID, not its name, so a move reads "Project changed".
    - `skills` is `set`, with `added` and `removed`. So is `industry` (label "Technologies"),
      after splitting the stored comma-separated value the way Self Serve already does
      (`splitTechnologies`).
@@ -124,12 +127,24 @@ username. Actor names are **not** looked up: query-service already returns
   - OnPush;
   - `toObservable` → `switchMap` → `catchError` → `takeUntilDestroyed`;
   - `lfx-*` wrappers only.
-- **Rendering**: rows are precomputed in a `computed`. The timeline markup copies the Formation
-  History panel (`formation-item-drawer`): `lfx-person-avatar`, and `<time>` with a title and an
-  sr-only span.
+- **Rendering**: follows the approved design (2026-12-14). Rows are precomputed in a `computed`
+  and grouped under day headers ("Today", "Yesterday", then dates), one card per event:
+  `lfx-person-avatar` (initials when there is no photo, a gear for System), the actor, the label
+  and the object, and `<time>` with a title: relative today, the clock time on older days. An
+  edit's changes sit behind a "Show changes" toggle that starts collapsed. A description change
+  shows the before and after text side by side, with "Show full text".
 - **Paging**: the tab shows the newest 100 rows, and "Load more" reveals the next 100 from the
   already loaded list. The pattern comes from `org-easycla-activity-log.component.ts`.
-- **States**: loading, empty ("No activity yet"), unavailable (with a retry), and loaded.
+- **Filters**: an action select, grouped by object type (program, term, mentor or Program
+  Admin) with the labels of mapping rule 2, and a date range ("All time" by default). Each change
+  calls the `activity` route again with `action` and `from`/`to` query parameters. The route
+  narrows the query-service call by `type`, `filters`/`filters_or` (`action:...`) and
+  `date_field=occurred_at` with RFC 3339 bounds from the user's local dates, then keeps only the
+  rows with the chosen label. Several labels share one upstream action, so the label filter is
+  what makes the result exact: a term deletion arrives as `updated` (status `deleted`), and a
+  removed mentor as `updated` or `deleted`.
+- **States**: loading, empty ("No activity yet"), no match for the filters (with "Clear
+  filters"), unavailable (with a retry), and loaded.
 - **Feature flag and access**: `program-detail.component` adds the tab only when
   `featureFlagService.getBooleanFlag(MENTORSHIP_ACTIVITY_LOG, false)` is true and the `access`
   route returns `canView: true`. The header must accept a tab without `countKey`.

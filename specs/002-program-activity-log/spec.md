@@ -183,14 +183,20 @@ value from before go-live as the old value.
 
 **Viewing**
 
-- **FR-009**: The program admin page MUST offer an **Activity** tab next to **Mentors**. It lists
+- **FR-009**: The program admin page MUST offer an **Activity** tab, last, after **Terms**. It lists
   the program's history newest first, and each entry shows the actor, the time, the object (the
   program, a named term, or a named member) and the action. A person is shown by the name in their
   LFX profile, or by their LF username when no name is available. A service is shown by its client
   name, and automatic term closing is shown as "System".
-- **FR-010**: An edit MUST name each changed field with its old and new value. Exceptions: long text
-  (description, code of conduct, task templates) and the logo show only that they changed. Skills
-  and technologies show what was added and removed.
+- **FR-010**: An edit MUST name each changed field with its old and new value, behind a "Show
+  changes" toggle that starts collapsed. Exceptions: the description shows its full text before and
+  after, as plain text; the code of conduct, task templates, the logo and the project show only that
+  they changed. Skills and technologies show what was added and removed.
+- **FR-010a**: The tab MUST let the viewer filter by action (one label, grouped by program, term,
+  and mentor or Program Admin) and by date range. Filtering happens on the server: query-service
+  narrows by object type, action and date, and Self Serve's server keeps only the rows with the
+  chosen label. A filter with no match shows its own empty state, with a way to clear the filters
+  (design approved 2026-12-14).
 - **FR-011**: The tab MUST hide a membership entry only when all of these hold: the entry concerns
   a mentor, the actor is that mentor (matched by LF username), and the action is asking to join,
   withdrawing, or accepting or declining an invitation. An entry whose member has no LF username

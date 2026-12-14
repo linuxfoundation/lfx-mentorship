@@ -214,7 +214,7 @@ empty Activity tab. Every story depends on these.
   `lfx-self-serve: packages/shared/src/interfaces/mentorship-admin.interface.ts`, and export them
   from the interfaces index. Make `countKey` optional on the program-detail tab type
 - [ ] T022 [P] Add to `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts`:
-  - the `{ value: 'activity', label: 'Activity' }` entry after `mentors` in
+  - the `{ value: 'activity', label: 'Activity' }` entry last, after `terms`, in
     `MENTORSHIP_PROGRAM_DETAIL_TABS`;
   - `MENTORSHIP_ACTIVITY_SYSTEM_ACTOR_REF`, a placeholder until #506 fixes the client name;
   - the field-label map;
@@ -250,7 +250,8 @@ empty Activity tab. Every story depends on these.
   - `input.required` `programId`, OnPush, `toObservable` → `switchMap` → `catchError` →
     `takeUntilDestroyed`;
   - loading, empty, unavailable-with-retry and loaded states;
-  - the Formation History timeline markup;
+  - the approved design (2026-12-14): day headers, one card per event, changes collapsed by
+    default, the action and date filters (contracts/activity-tab.md "Filters");
   - "Load more" over the loaded list, 100 at a time;
   - `data-testid` values `mentorship-activity-tab-*`.
 - [ ] T027 Show the tab only when the flag is on **and** the viewer can read the history:

@@ -79,8 +79,8 @@ The model to copy is committee-service:
 
 ## What the Activity tab shows
 
-A new **Activity** tab next to **Mentors** on the program admin page in Self
-Serve, newest first. It shows admin actions only:
+A new **Activity** tab, last after **Terms**, on the program admin page in Self
+Serve, newest first and grouped by day. It shows admin actions only:
 
 | Object | Shown as | Done by |
 |---|---|---|
@@ -90,9 +90,13 @@ Serve, newest first. It shows admin actions only:
 
 - An edit names each changed field with its old and new value, for example
   "Applications close: Jan 10 → Jan 24". The platform returns the full object
-  before and after the change, and Self Serve compares the two. Long text
-  (description, code of conduct, task templates) and the logo show only that
-  they changed. Skills show what was added or removed.
+  before and after the change, and Self Serve compares the two. The changes
+  start collapsed. A description edit shows the old and new text side by side,
+  as plain text. The code of conduct, task templates, the logo and the project
+  show only that they changed. Skills show what was added or removed.
+- Two filters: the action (a label such as "Approved" or "Closed", grouped by
+  program, term and member) and a date range. Query-service narrows the read
+  by type, action and date, and Self Serve's server keeps the matching labels.
 - The history endpoint returns oldest first. Until it has a sort option, the
   tab loads the program's whole history and reverses it. A program has few
   events in this phase.
