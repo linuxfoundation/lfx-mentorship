@@ -211,7 +211,7 @@ empty Activity tab. Every story depends on these.
 
 - [ ] T021 [P] Add the `MentorshipProgramActivity` and `FieldChange` interfaces from
   contracts/activity-tab.md to
-  `lfx-self-serve: packages/shared/src/interfaces/mentorship-admin.interface.ts`, and export them
+  `lfx-self-serve: packages/shared/src/interfaces/mentorship-activity.interface.ts`, and export them
   from the interfaces index. Make `countKey` optional on the program-detail tab type
 - [ ] T022 [P] Add to `lfx-self-serve: packages/shared/src/constants/mentorship.constants.ts`:
   - the `{ value: 'activity', label: 'Activity' }` entry last, after `terms`, in
@@ -220,10 +220,10 @@ empty Activity tab. Every story depends on these.
   - the field-label map;
   - the long-text field list.
 - [ ] T023 Add `getMentorshipActivityActor` to
-  `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`, following mapping rule 1 in
+  `lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts`, following mapping rule 1 in
   contracts/activity-tab.md: system ref → "System", other service → client name, person →
   `actor_profile.name`, then username, then principal (clarification Q1). Cover it in
-  `mentorship.utils.spec.ts`
+  `mentorship-activity.utils.spec.ts`
 - [ ] T024 Add `GET /api/mentorship/admin/programs/:programId/activity` and
   `GET /api/mentorship/admin/programs/:programId/activity/access` across the three files:
   - `lfx-self-serve: apps/lfx-one/src/server/routes/mentorship-admin.route.ts`;
@@ -254,7 +254,8 @@ empty Activity tab. Every story depends on these.
   (ts, html, spec). Model it on `mentors-tab.component.ts`:
   - `input.required` `programId`, OnPush, `toObservable` → `switchMap` → `catchError` →
     `takeUntilDestroyed`;
-  - loading, empty, unavailable-with-retry and loaded states;
+  - loading, empty, no-filter-match (with "Clear filters"), unavailable-with-retry and loaded
+    states, and the truncated notice (contracts/activity-tab.md "Truncated");
   - the approved design (2026-12-14): day headers, one card per event, changes collapsed by
     default, the action and date filters (contracts/activity-tab.md "Filters");
   - "Load more" over the loaded list, 100 at a time;
@@ -402,12 +403,12 @@ three, newest first, with the old and new values. A mentor sees no tab or histor
   (`value`, `text`, `changed-only`, `set`; locale dates such as "Applications close: Jan 10 → Jan 24";
   the description as `text`, its HTML converted to plain text; `project_uid` as `changed-only`)
   from mapping rules 2 and 3 in contracts/activity-tab.md to
-  `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`. Skip any entry with no
-  `content` before mapping (mapping rule 0). Cover them in `mentorship.utils.spec.ts`, including
+  `lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts`. Skip any entry with no
+  `content` before mapping (mapping rule 0). Cover them in `mentorship-activity.utils.spec.ts`, including
   an unknown status shown raw, an entry with no `content` producing no row, and a
   "Technologies" (`industry`) edit shown as technologies added and removed
 - [ ] T041 [US1] Map program and term events to `MentorshipProgramActivity` rows with T040 in
-  `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-admin.service.ts`, extending its
+  `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-activity.service.ts`, extending its
   spec
 - [ ] T042 [US1] Render the field changes and actor in
   `lfx-self-serve: apps/lfx-one/src/app/modules/mentorship/admin/program-detail/components/activity-tab/activity-tab.component.html`,
@@ -498,9 +499,9 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   its `deleted` mutation before the `DELETE`
 - [ ] T053 [P] [US2] Add the member label function (the status-transition table in data-model.md
   "How the tab reads membership events") and the hiding rule (mapping rule 4 in
-  contracts/activity-tab.md) to `lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts`.
+  contracts/activity-tab.md) to `lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts`.
   A member with no username is named "Email invitation" (contracts/activity-tab.md, rule 5).
-  Cover in `mentorship.utils.spec.ts` that:
+  Cover in `mentorship-activity.utils.spec.ts` that:
   - a mentor's own withdraw (`requested`/`pending` → `withdrawn`) is hidden;
   - `approved` → `withdrawn` is "Removed" and shown, including when the admin who made the
     change is that mentor;
@@ -514,7 +515,7 @@ withdrawal. Declining an email invitation is shown, with the decliner's name.
   - a superseded email invitation (deleted by the admin who invites the LF account) shows as
     "Removed" for "Email invitation";
   - a `program_admin` event is never hidden.
-- [ ] T054 [US2] In `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-admin.service.ts`:
+- [ ] T054 [US2] In `lfx-self-serve: apps/lfx-one/src/server/services/mentorship-activity.service.ts`:
   - map member events with T053;
   - resolve member display names from snapshot usernames with the batch pattern in
     `FormationService.enrichFormationUserRefs` (`settleInBatches`,
@@ -725,7 +726,7 @@ Task: "T030 term integration test in backend/internal/infrastructure/db/audit_te
 
 # Then the independent implementation pieces, together:
 Task: "T032 ProgramSnapshot/ProgramTermSnapshot in backend/internal/domain/models/audit_snapshot.go"
-Task: "T040 program/term label and diff functions in lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts"
+Task: "T040 program/term label and diff functions in lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts"
 ```
 
 ## Parallel Example: User Story 2
@@ -734,7 +735,7 @@ Task: "T040 program/term label and diff functions in lfx-self-serve: packages/sh
 Task: "T044 member snapshot unit test in backend/internal/domain/models/audit_snapshot_test.go"
 Task: "T045 member integration test in backend/internal/infrastructure/db/audit_member_integration_test.go"
 Task: "T047 ProgramMemberSnapshot in backend/internal/domain/models/audit_snapshot.go"
-Task: "T053 member label and hiding functions in lfx-self-serve: packages/shared/src/utils/mentorship.utils.ts"
+Task: "T053 member label and hiding functions in lfx-self-serve: packages/shared/src/utils/mentorship-activity.utils.ts"
 ```
 
 ---
