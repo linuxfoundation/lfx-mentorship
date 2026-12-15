@@ -164,8 +164,9 @@ func TestSendMenteeContactMessage_ReportsBuildFailures(t *testing.T) {
 	t.Run("mentor lookup fails", func(t *testing.T) {
 		f := contactFixture()
 		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor", "missing-user"))
-		if !errors.Is(err, domain.ErrUserNotFound) {
-			t.Fatalf("err = %v, want the lookup error", err)
+		// Not ErrUserNotFound, which the handler would answer as the caller's 404.
+		if err == nil || errors.Is(err, domain.ErrUserNotFound) {
+			t.Fatalf("err = %v, want a lookup error without the not-found sentinel", err)
 		}
 		if all := f.waitAll(t); len(all) != 0 {
 			t.Fatalf("sent = %+v, want nothing", all)
@@ -175,8 +176,21 @@ func TestSendMenteeContactMessage_ReportsBuildFailures(t *testing.T) {
 		f := contactFixture()
 		f.members.members = append(f.members.members, &models.ProgramMember{ID: "m-missing", UserID: "missing-user"})
 		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
-		if !errors.Is(err, domain.ErrUserNotFound) {
-			t.Fatalf("err = %v, want the lookup error", err)
+		if err == nil || errors.Is(err, domain.ErrUserNotFound) {
+			t.Fatalf("err = %v, want a lookup error without the not-found sentinel", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
+	// A recipient whose address would come from their profile is not skipped when that lookup fails.
+	t.Run("profile fallback fails", func(t *testing.T) {
+		f := contactFixture()
+		f.users.users["mentor"].Email = nil
+		f.profiles.err = errors.New("database down")
+		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(false, "mentor"))
+		if err == nil || errors.Is(err, domain.ErrUpstreamUnavailable) {
+			t.Fatalf("err = %v, want the profile lookup error", err)
 		}
 		if all := f.waitAll(t); len(all) != 0 {
 			t.Fatalf("sent = %+v, want nothing", all)

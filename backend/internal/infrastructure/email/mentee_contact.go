@@ -5,7 +5,6 @@ package email
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -117,16 +116,19 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 }
 
 // contactRecipient resolves one recipient of a contact message. Unlike the best-effort notifications,
-// a lookup failure fails the message, so a chosen mentor or admin is never dropped silently; only a
-// user found with no email address is skipped (ok is false).
+// a failed lookup (the account or its profile fallback) fails the message, so a chosen mentor or admin
+// is never dropped silently; only a user found with no email address is skipped (ok is false). The
+// error drops any not-found sentinel, so a recipient whose record is gone is a 500, not the caller's
+// 404.
 func (n *Notifier) contactRecipient(ctx context.Context, userID string) (recipientUser, bool, error) {
-	user, to, err := n.recipient(ctx, userID)
-	if errors.Is(err, errNoEmailAddress) {
-		n.logger.WarnContext(ctx, "skipping contact message recipient", "notification", templateMenteeContactMessage, "user_id", userID, "error", err)
-		return recipientUser{}, false, nil
-	}
+	user, err := n.resolveUser(ctx, userID, true)
 	if err != nil {
-		return recipientUser{}, false, err
+		return recipientUser{}, false, fmt.Errorf("resolve contact recipient %s: %v", userID, err)
+	}
+	to := strings.TrimSpace(deref(user.Email))
+	if to == "" {
+		n.logger.WarnContext(ctx, "skipping contact message recipient with no email address", "notification", templateMenteeContactMessage, "user_id", userID)
+		return recipientUser{}, false, nil
 	}
 	return recipientUser{user: user, email: to}, true, nil
 }
