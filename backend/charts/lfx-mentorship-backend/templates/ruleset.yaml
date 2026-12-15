@@ -829,6 +829,27 @@ spec:
             values:
               aud: {{ .Values.app.audience | quote }}
 
+    # An accepted or graduated mentee messages their mentors or Program Admin. The service also
+    # requires the application to be the caller's own and accepted or graduated.
+    - id: rule:lfx:lfx-mentorship-backend:application-mentee-contacts
+      allow_encoded_slashes: "off"
+      match:
+        methods: [GET, POST]
+        routes:
+          - path: /mentorship/v1/applications/:id/contacts
+          - path: /mentorship/v1/applications/:id/contacts/message
+      execute:
+        - authenticator: oidc
+        - authorizer: openfga_check
+          config:
+            values:
+              object: 'mentorship_application:{{ "{{- .Request.URL.Captures.id -}}" }}'
+              relation: mentee
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience | quote }}
+
     - id: rule:lfx:lfx-mentorship-backend:application-withdraw-for-mentee
       allow_encoded_slashes: "off"
       match:

@@ -30,9 +30,13 @@ type stubMemberRepo struct {
 	findEmailInvite    func(context.Context, string, string) (*models.ProgramMember, error)
 	deleteEmailInvite  func(context.Context, string) error
 	claimEmailInvite   func(context.Context, string, string) (*models.ProgramMember, error)
+	listMentors        func(context.Context, string, models.ProgramMemberFilter) ([]*models.ProgramMentorManagementRow, *models.PaginationMeta, error)
 }
 
-func (m *stubMemberRepo) ListMentorManagement(context.Context, string, models.ProgramMemberFilter) ([]*models.ProgramMentorManagementRow, *models.PaginationMeta, error) {
+func (m *stubMemberRepo) ListMentorManagement(ctx context.Context, programID string, f models.ProgramMemberFilter) ([]*models.ProgramMentorManagementRow, *models.PaginationMeta, error) {
+	if m.listMentors != nil {
+		return m.listMentors(ctx, programID, f)
+	}
 	return []*models.ProgramMentorManagementRow{}, &models.PaginationMeta{}, nil
 }
 

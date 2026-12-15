@@ -50,6 +50,10 @@ type Notifier interface {
 	// SendMenteeGraduationLetter sends the mentee a new issue of their graduation letter, built from
 	// current data, and returns once it is sent: unlike the Notify methods, it reports a failure.
 	SendMenteeGraduationLetter(ctx context.Context, applicationID string) error
+	// SendMenteeContactMessage emails a mentee's message to each chosen mentor and, when asked, every
+	// approved Program Admin, and returns once the emails are sent with how many recipients it
+	// addressed. It reports a failure only when no email went out.
+	SendMenteeContactMessage(ctx context.Context, message models.MenteeContactMessage) (int, error)
 	// NotifyMenteeTaskAssigned tells the mentee a reviewer assigned them a task.
 	NotifyMenteeTaskAssigned(ctx context.Context, taskID string)
 	// NotifyMenteeTaskChangesRequested tells an accepted mentee a reviewer sent their submitted

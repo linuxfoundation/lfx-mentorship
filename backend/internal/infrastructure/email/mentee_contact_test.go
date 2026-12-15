@@ -1,0 +1,198 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package email
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+)
+
+// contactFixture is a fixture whose accepted mentee application has two approved Program Admins.
+func contactFixture() *fixture {
+	f := newFixture()
+	f.n.repos.Applications = &applicationRepoStub{app: &models.Application{
+		ID: "a1", ProgramTermID: "t1", UserID: "mentee", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusAccepted,
+	}}
+	f.members.members = []*models.ProgramMember{{ID: "m-admin1", UserID: "admin1"}, {ID: "m-admin2", UserID: "admin2"}}
+	return f
+}
+
+func contactMessage(programAdmin bool, mentorUserIDs ...string) models.MenteeContactMessage {
+	msg := models.MenteeContactMessage{ApplicationID: "a1", ProgramAdmin: programAdmin, Message: "Where is my <b>certificate</b>?\nThanks"}
+	for _, id := range mentorUserIDs {
+		msg.Mentors = append(msg.Mentors, models.ApplicationMentorContact{MemberID: "m-" + id, Name: id, UserID: id})
+	}
+	return msg
+}
+
+func TestSendMenteeContactMessage(t *testing.T) {
+	f := contactFixture()
+
+	sent, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
+	if err != nil {
+		t.Fatalf("SendMenteeContactMessage: %v", err)
+	}
+	if sent != 3 {
+		t.Fatalf("recipients = %d, want 3", sent)
+	}
+	f.sender.mu.Lock()
+	direct := len(f.sender.sent)
+	f.sender.mu.Unlock()
+	if direct < 3 {
+		t.Fatalf("returned before the emails were sent: %d sent", direct)
+	}
+
+	all := byRecipient(f.waitAll(t))
+	for _, to := range []string{"mentor@linuxfoundation.org", "admin1@linuxfoundation.org", "admin2@linuxfoundation.org"} {
+		msg, ok := all[to]
+		if !ok {
+			t.Fatalf("no email to %s: %+v", to, all)
+		}
+		if msg.Subject != "Message from Mia Mentee about the Kernel <Dev> mentorship program" {
+			t.Fatalf("subject = %q", msg.Subject)
+		}
+		mustContain(t, "text", msg.Text,
+			"Mia Mentee, a mentee in the Kernel <Dev> mentorship program, sent you a message.",
+			"Mentee: Mia Mentee\nMentee Email: mentee@linuxfoundation.org\nProgram: Kernel <Dev>\nTerm: Fall 2026\nApplication Status: Accepted\nSent To: Mo Mentor, Program Admin\n",
+			"Message:\nWhere is my <b>certificate</b>?\nThanks\n",
+			"This email cannot be replied to. To answer, email Mia Mentee at mentee@linuxfoundation.org.",
+		)
+		mustContain(t, "html", msg.HTML,
+			"Where is my &lt;b&gt;certificate&lt;/b&gt;?",
+			`href="mailto:mentee@linuxfoundation.org"`,
+			"Kernel &lt;Dev&gt;",
+		)
+		if strings.Contains(msg.HTML, "<b>certificate</b>") {
+			t.Fatalf("html did not escape the message:\n%s", msg.HTML)
+		}
+	}
+	if !strings.HasPrefix(all["mentor@linuxfoundation.org"].Text, "Hi Mo,") && !strings.HasPrefix(all["mentor@linuxfoundation.org"].Text, "Hi Mo Mentor,") {
+		t.Fatalf("mentor greeting:\n%s", all["mentor@linuxfoundation.org"].Text)
+	}
+	if copied := all[testCopyInbox]; !strings.HasPrefix(copied.Subject, copySubjectPrefix) {
+		t.Fatalf("copy = %+v, want copies to the copy inbox", copied)
+	}
+	if copies := len(f.sender.sent) - len(f.wait(t)); copies != 3 {
+		t.Fatalf("copies = %d, want one per recipient", copies)
+	}
+}
+
+func TestSendMenteeContactMessage_MentorsOnly(t *testing.T) {
+	f := contactFixture()
+
+	if _, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(false, "mentor")); err != nil {
+		t.Fatalf("SendMenteeContactMessage: %v", err)
+	}
+	sent := f.wait(t)
+	if len(sent) != 1 || sent[0].To != "mentor@linuxfoundation.org" {
+		t.Fatalf("sent = %+v, want the mentor only", sent)
+	}
+	mustContain(t, "text", sent[0].Text, "Sent To: Mo Mentor\n")
+	if strings.Contains(sent[0].Text, "Program Admin") {
+		t.Fatalf("names the Program Admin when not sent to them:\n%s", sent[0].Text)
+	}
+}
+
+func TestSendMenteeContactMessage_OneEmailPerAddress(t *testing.T) {
+	f := contactFixture()
+	// The mentor is also a Program Admin of the program.
+	f.members.members = append(f.members.members, &models.ProgramMember{ID: "m-mentor-admin", UserID: "mentor"})
+
+	sent, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
+	if err != nil {
+		t.Fatalf("SendMenteeContactMessage: %v", err)
+	}
+	if sent != 3 {
+		t.Fatalf("recipients = %d, want 3", sent)
+	}
+	if got := f.wait(t); len(got) != 3 {
+		t.Fatalf("sent = %+v, want one email per address", got)
+	}
+}
+
+func TestSendMenteeContactMessage_SkipsRecipientWithoutEmail(t *testing.T) {
+	f := contactFixture()
+
+	sent, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(false, "noaddr", "mentor"))
+	if err != nil {
+		t.Fatalf("SendMenteeContactMessage: %v", err)
+	}
+	if sent != 1 {
+		t.Fatalf("recipients = %d, want 1", sent)
+	}
+	msgs := f.wait(t)
+	if len(msgs) != 1 || msgs[0].To != "mentor@linuxfoundation.org" {
+		t.Fatalf("sent = %+v, want the mentor with an address only", msgs)
+	}
+}
+
+func TestSendMenteeContactMessage_PartialFailure(t *testing.T) {
+	f := contactFixture()
+	f.sender.failFor = map[string]bool{"admin1@linuxfoundation.org": true}
+
+	sent, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
+	if err != nil {
+		t.Fatalf("a partial failure is reported: %v", err)
+	}
+	if sent != 3 {
+		t.Fatalf("recipients = %d, want 3", sent)
+	}
+	got := byRecipient(f.wait(t))
+	if _, ok := got["mentor@linuxfoundation.org"]; !ok {
+		t.Fatalf("sent = %+v, want the mentor's email", got)
+	}
+}
+
+func TestSendMenteeContactMessage_ReportsFailures(t *testing.T) {
+	t.Run("every send fails", func(t *testing.T) {
+		f := contactFixture()
+		f.sender.failFor = map[string]bool{"mentor@linuxfoundation.org": true, "admin1@linuxfoundation.org": true, "admin2@linuxfoundation.org": true}
+		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
+		if !errors.Is(err, domain.ErrUpstreamUnavailable) {
+			t.Fatalf("err = %v, want ErrUpstreamUnavailable", err)
+		}
+		f.wait(t)
+	})
+	t.Run("no recipient has an address", func(t *testing.T) {
+		f := contactFixture()
+		f.members.members = nil
+		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "noaddr"))
+		if !errors.Is(err, domain.ErrUpstreamUnavailable) {
+			t.Fatalf("err = %v, want ErrUpstreamUnavailable", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
+	t.Run("mentee has no email", func(t *testing.T) {
+		f := contactFixture()
+		f.users.users["mentee"].Email = nil
+		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
+		if err == nil || errors.Is(err, domain.ErrUpstreamUnavailable) {
+			t.Fatalf("err = %v, want a build error", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
+}
+
+func TestSendMenteeContactMessage_SuppressedRecipients(t *testing.T) {
+	f := contactFixture()
+	f.n.allowedRecipients = recipientSet([]string{"admin1@linuxfoundation.org"})
+
+	if _, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor")); err != nil {
+		t.Fatalf("SendMenteeContactMessage: %v", err)
+	}
+	got := f.wait(t)
+	if !slices.EqualFunc(got, []Message{{To: "admin1@linuxfoundation.org"}}, func(a, b Message) bool { return a.To == b.To }) {
+		t.Fatalf("sent = %+v, want only the allowed recipient", got)
+	}
+}

@@ -74,6 +74,7 @@ Status column: **hook** — a `Notifier` method exists but delivers nothing yet;
 | `mentee-mentee-graduated-v2` | mentee | application `accepted → graduated` | done: `NotifyMenteeGraduated` — a certificate letter naming the term dates and the program's active mentors |
 | **Tasks** | | | |
 | `mentee-new-task-assigned-v2` | mentee | task created for an application by a reviewer | done: `NotifyMenteeTaskAssigned` from `TaskService.Create`; prerequisite tasks cloned at application time are listed in the receipt instead |
+| `mentee_contact_message` (new, no legacy row) | chosen approved mentors and/or active Program Admins | an accepted or graduated mentee sends a message from Self Serve | done: `SendMenteeContactMessage` from `ApplicationService.SendContactMessage`, sent while the mentee waits; names the mentee's address to reply to, since Reply-To is limited to `linuxfoundation.org` ([#509](https://github.com/linuxfoundation/lfx-mentorship/issues/509)) |
 | `mentee_task_changes_requested` (new, no legacy row) | accepted mentee | a review sends a task back (`submitted → incomplete`), with the reviewer's reason | done: `NotifyMenteeTaskChangesRequested` from `TaskService.Update`; an applicant whose prerequisite is sent back gets nothing ([#381](https://github.com/linuxfoundation/lfx-mentorship/issues/381)) |
 | **Profiles** | | | |
 | `mentee-new-profile-submitted` | mentee | first mentee profile saved | none |

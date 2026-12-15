@@ -131,3 +131,15 @@ func (n *LogNotifier) NotifyMenteeTaskChangesRequested(ctx context.Context, task
 func (n *LogNotifier) NotifyMenteePrerequisiteReminder(ctx context.Context, applicationID string) {
 	n.logger.InfoContext(ctx, "notify: mentee prerequisite reminder", "application_id", applicationID)
 }
+
+// SendMenteeContactMessage logs a mentee's contact message; the message is user content and stays
+// out of the log.
+func (n *LogNotifier) SendMenteeContactMessage(ctx context.Context, message models.MenteeContactMessage) (int, error) {
+	recipients := len(message.Mentors)
+	if message.ProgramAdmin {
+		recipients++
+	}
+	n.logger.InfoContext(ctx, "notify: mentee contact message", "application_id", message.ApplicationID,
+		"mentor_count", len(message.Mentors), "program_admin", message.ProgramAdmin)
+	return recipients, nil
+}

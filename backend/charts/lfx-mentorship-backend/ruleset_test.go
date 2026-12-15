@@ -367,6 +367,8 @@ func TestMentorModuleRoutesAreCoveredByHeimdall(t *testing.T) {
 		"/mentorship/v1/mentor-invites/:token/decline",
 		"/mentorship/v1/programs/:programID/terms/:id/applications",
 		"/mentorship/v1/applications/:id/withdraw",
+		"/mentorship/v1/applications/:id/contacts",
+		"/mentorship/v1/applications/:id/contacts/message",
 		"/mentorship/v1/applications/:id/note",
 		"/mentorship/v1/applications/:id/tasks",
 		"/mentorship/v1/tasks/:id/review",
@@ -380,6 +382,7 @@ func TestMentorModuleRoutesAreCoveredByHeimdall(t *testing.T) {
 		"id: rule:lfx:lfx-mentorship-backend:mentor-invites",
 		"id: rule:lfx:lfx-mentorship-backend:term-application-create",
 		"id: rule:lfx:lfx-mentorship-backend:applications-mentee",
+		"id: rule:lfx:lfx-mentorship-backend:application-mentee-contacts",
 		"id: rule:lfx:lfx-mentorship-backend:applications-reviewer",
 		"id: rule:lfx:lfx-mentorship-backend:application-reviewer-fields",
 		"id: rule:lfx:lfx-mentorship-backend:tasks-manager",
@@ -515,6 +518,31 @@ func TestMeProgramListsNeedOnlyASignedInUser(t *testing.T) {
 	}
 	if strings.Contains(block, "anonymous_authenticator") {
 		t.Errorf("identity-collections rule must not admit anonymous callers:\n%s", block)
+	}
+}
+
+// Only the application's mentee may list their contacts and message them; the service further
+// requires the application to be accepted or graduated.
+func TestApplicationMenteeContactsRequireMenteeRelation(t *testing.T) {
+	block := ruleBlock(t, "application-mentee-contacts")
+	if strings.Count(block, "- path:") != 2 ||
+		!strings.Contains(block, "- path: /mentorship/v1/applications/:id/contacts\n") ||
+		!strings.Contains(block, "- path: /mentorship/v1/applications/:id/contacts/message\n") {
+		t.Errorf("application-mentee-contacts rule must cover only the contacts routes:\n%s", block)
+	}
+	if !strings.Contains(block, "methods: [GET, POST]\n") {
+		t.Errorf("application-mentee-contacts rule must allow GET and POST only:\n%s", block)
+	}
+	expected := `      execute:
+        - authenticator: oidc
+        - authorizer: openfga_check
+          config:
+            values:
+              object: 'mentorship_application:{{ "{{- .Request.URL.Captures.id -}}" }}'
+              relation: mentee
+        - finalizer: create_jwt`
+	if !strings.Contains(block, expected) {
+		t.Errorf("application-mentee-contacts rule lacks oidc -> openfga mentee -> create_jwt sequence:\n%s", block)
 	}
 }
 

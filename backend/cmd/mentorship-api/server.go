@@ -418,6 +418,8 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			r.Post("/applications/{id}/withdraw", applicationH.Withdraw)
 			r.Post("/applications/{id}/withdraw-for-mentee", applicationH.WithdrawForMentee)
 			r.Post("/applications/{id}/reapply", applicationH.Reapply)
+			r.Get("/applications/{id}/contacts", applicationH.ListContacts)
+			r.Post("/applications/{id}/contacts/message", applicationH.SendContactMessage)
 			r.Delete("/applications/{id}", applicationH.Delete)
 			r.Post("/programs/{programID}/terms/{id}/applications/bulk-decline", applicationH.BulkDeclineByTerm)
 			r.Get("/programs/{programID}/terms/{id}/applications/export", applicationH.ExportByTerm)

@@ -467,6 +467,8 @@ type stubNotifier struct {
 	prerequisiteReminders     []string
 	graduationLetters         []string
 	graduationLetterErr       error
+	contactMessages           []models.MenteeContactMessage
+	contactMessageErr         error
 }
 
 func (n *stubNotifier) NotifyProgramSubmitted(_ context.Context, _, submitterID string) {
@@ -516,6 +518,17 @@ func (n *stubNotifier) NotifyMenteeGraduated(_ context.Context, _ string)   { n.
 func (n *stubNotifier) SendMenteeGraduationLetter(_ context.Context, applicationID string) error {
 	n.graduationLetters = append(n.graduationLetters, applicationID)
 	return n.graduationLetterErr
+}
+func (n *stubNotifier) SendMenteeContactMessage(_ context.Context, message models.MenteeContactMessage) (int, error) {
+	n.contactMessages = append(n.contactMessages, message)
+	if n.contactMessageErr != nil {
+		return 0, n.contactMessageErr
+	}
+	recipients := len(message.Mentors)
+	if message.ProgramAdmin {
+		recipients++
+	}
+	return recipients, nil
 }
 func (n *stubNotifier) NotifyMenteeTaskAssigned(_ context.Context, _ string) {
 	n.taskAssignedCalls++
