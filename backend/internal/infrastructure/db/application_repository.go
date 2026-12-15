@@ -1234,3 +1234,43 @@ func (r *ApplicationRepository) ReleaseCompletionLetterSend(ctx context.Context,
 	}
 	return nil
 }
+
+// claimContactMessageSendSQL moves the application's sent_on to now only when the last contact
+// message is at least $2 seconds old, as claimCompletionLetterSendSQL does for the letter.
+const claimContactMessageSendSQL = `
+	INSERT INTO contact_message_sends (application_id, sent_on) VALUES ($1, clock_timestamp())
+	ON CONFLICT (application_id) DO UPDATE SET sent_on = EXCLUDED.sent_on
+	WHERE contact_message_sends.sent_on <= EXCLUDED.sent_on - make_interval(secs => $2)
+	RETURNING true`
+
+// ClaimContactMessageSend records a mentee's contact message for an application now, unless one
+// was recorded within cooldown, and reports whether it did.
+func (r *ApplicationRepository) ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ClaimContactMessageSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	var claimed bool
+	err := r.pool.QueryRow(ctx, claimContactMessageSendSQL, id, cooldown.Seconds()).Scan(&claimed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		span.RecordError(err)
+		return false, fmt.Errorf("claim contact message send: %w", err)
+	}
+	return claimed, nil
+}
+
+// ReleaseContactMessageSend forgets an application's recorded contact message.
+func (r *ApplicationRepository) ReleaseContactMessageSend(ctx context.Context, id string) error {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ReleaseContactMessageSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	if _, err := r.pool.Exec(ctx, `DELETE FROM contact_message_sends WHERE application_id = $1`, id); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("release contact message send: %w", err)
+	}
+	return nil
+}

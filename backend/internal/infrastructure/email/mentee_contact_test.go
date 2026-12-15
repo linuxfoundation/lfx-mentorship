@@ -42,12 +42,6 @@ func TestSendMenteeContactMessage(t *testing.T) {
 	if sent != 3 {
 		t.Fatalf("recipients = %d, want 3", sent)
 	}
-	f.sender.mu.Lock()
-	direct := len(f.sender.sent)
-	f.sender.mu.Unlock()
-	if direct < 3 {
-		t.Fatalf("returned before the emails were sent: %d sent", direct)
-	}
 
 	all := byRecipient(f.waitAll(t))
 	for _, to := range []string{"mentor@linuxfoundation.org", "admin1@linuxfoundation.org", "admin2@linuxfoundation.org"} {
@@ -133,13 +127,14 @@ func TestSendMenteeContactMessage_SkipsRecipientWithoutEmail(t *testing.T) {
 	}
 }
 
-func TestSendMenteeContactMessage_PartialFailure(t *testing.T) {
+// The emails go in the background, so a send failure is only logged: the others still go out.
+func TestSendMenteeContactMessage_SendFailuresAreOnlyLogged(t *testing.T) {
 	f := contactFixture()
 	f.sender.failFor = map[string]bool{"admin1@linuxfoundation.org": true}
 
 	sent, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
 	if err != nil {
-		t.Fatalf("a partial failure is reported: %v", err)
+		t.Fatalf("a send failure was reported: %v", err)
 	}
 	if sent != 3 {
 		t.Fatalf("recipients = %d, want 3", sent)
@@ -148,18 +143,12 @@ func TestSendMenteeContactMessage_PartialFailure(t *testing.T) {
 	if _, ok := got["mentor@linuxfoundation.org"]; !ok {
 		t.Fatalf("sent = %+v, want the mentor's email", got)
 	}
+	if _, ok := got["admin2@linuxfoundation.org"]; !ok {
+		t.Fatalf("sent = %+v, want the other admin's email", got)
+	}
 }
 
-func TestSendMenteeContactMessage_ReportsFailures(t *testing.T) {
-	t.Run("every send fails", func(t *testing.T) {
-		f := contactFixture()
-		f.sender.failFor = map[string]bool{"mentor@linuxfoundation.org": true, "admin1@linuxfoundation.org": true, "admin2@linuxfoundation.org": true}
-		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
-		if !errors.Is(err, domain.ErrUpstreamUnavailable) {
-			t.Fatalf("err = %v, want ErrUpstreamUnavailable", err)
-		}
-		f.wait(t)
-	})
+func TestSendMenteeContactMessage_ReportsBuildFailures(t *testing.T) {
 	t.Run("no recipient has an address", func(t *testing.T) {
 		f := contactFixture()
 		f.members.members = nil

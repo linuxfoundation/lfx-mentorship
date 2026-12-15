@@ -41,6 +41,8 @@ type stubAppRepo struct {
 	listRemindersDue  func(context.Context, time.Time) ([]*models.PrerequisiteReminderCandidate, error)
 	claimLetter       func(context.Context, string, time.Duration) (bool, error)
 	releaseLetter     func(context.Context, string) error
+	claimContact      func(context.Context, string, time.Duration) (bool, error)
+	releaseContact    func(context.Context, string) error
 }
 
 func (m *stubAppRepo) GetByID(ctx context.Context, id string) (*models.Application, error) {
@@ -158,6 +160,18 @@ func (m *stubAppRepo) ClaimCompletionLetterSend(ctx context.Context, id string, 
 func (m *stubAppRepo) ReleaseCompletionLetterSend(ctx context.Context, id string) error {
 	if m.releaseLetter != nil {
 		return m.releaseLetter(ctx, id)
+	}
+	return nil
+}
+func (m *stubAppRepo) ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	if m.claimContact != nil {
+		return m.claimContact(ctx, id, cooldown)
+	}
+	return true, nil
+}
+func (m *stubAppRepo) ReleaseContactMessageSend(ctx context.Context, id string) error {
+	if m.releaseContact != nil {
+		return m.releaseContact(ctx, id)
 	}
 	return nil
 }

@@ -7,19 +7,20 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 )
 
 // SendMenteeContactMessage emails the mentee's message to each chosen mentor and, when asked, every
-// approved Program Admin, waiting for the sends so the mentee learns whether it went out. A recipient
-// with no email address is skipped. It returns how many recipients it addressed, and an error only
-// when none of their emails was sent; a partial failure is only logged. The copies for the copy
-// inbox go in the background, as for every notification.
+// approved Program Admin. It resolves the recipients and renders the emails before returning, so a
+// lookup failure, or nobody with an email address, is reported to the caller. A recipient with no
+// email address is skipped. The emails and their copies for the copy inbox then go in the
+// background, like every other notification: the shared send rate paces them, so waiting for a
+// dozen recipients would outlast the request, and a send failure is only logged. It returns how many
+// recipients it addressed.
 func (n *Notifier) SendMenteeContactMessage(ctx context.Context, contact models.MenteeContactMessage) (int, error) {
-	ctx, span := notifierTracer.Start(ctx, "email.send "+templateMenteeContactMessage)
+	ctx, span := notifierTracer.Start(ctx, "email.build "+templateMenteeContactMessage)
 	defer span.End()
 
 	lookupCtx, cancel := context.WithTimeout(ctx, n.lookupTimeout)
@@ -32,58 +33,9 @@ func (n *Notifier) SendMenteeContactMessage(ctx context.Context, contact models.
 	if len(msgs) == 0 {
 		return 0, fmt.Errorf("%w: no recipient has an email address", domain.ErrUpstreamUnavailable)
 	}
-	if n.copyInbox != "" {
-		// One dispatch per copy: dispatch keeps one message per address, and every copy goes to the
-		// copy inbox.
-		for _, c := range n.copies(msgs) {
-			n.dispatch(ctx, templateMenteeContactMessage, func(context.Context) ([]Message, error) {
-				return []Message{c}, nil
-			})
-		}
-	}
-
-	var (
-		mu     sync.Mutex
-		failed int
-		sends  sync.WaitGroup
-		slots  = make(chan struct{}, sendConcurrency)
-	)
-	for _, msg := range msgs {
-		if !n.recipientAllowed(strings.ToLower(msg.To)) {
-			n.logger.InfoContext(ctx, "email notification suppressed", "notification", templateMenteeContactMessage)
-			continue
-		}
-		slots <- struct{}{}
-		sends.Add(1)
-		go func() {
-			defer sends.Done()
-			defer func() { <-slots }()
-			fail := func() {
-				mu.Lock()
-				failed++
-				mu.Unlock()
-			}
-			// Chi's recoverer does not cover this goroutine; a panic here would take down the API.
-			defer func() {
-				if r := recover(); r != nil {
-					n.logger.ErrorContext(ctx, "email notification panicked", "notification", templateMenteeContactMessage, "panic", r)
-					fail()
-				}
-			}()
-			receipt, err := n.send(ctx, msg)
-			if err != nil {
-				span.RecordError(err)
-				n.logger.ErrorContext(ctx, "email notification not sent", "notification", templateMenteeContactMessage, "error", err)
-				fail()
-				return
-			}
-			n.logger.InfoContext(ctx, "email notification sent", "notification", templateMenteeContactMessage, "email_id", receipt.EmailID)
-		}()
-	}
-	sends.Wait()
-	if failed == len(msgs) {
-		return 0, fmt.Errorf("%w: no contact message was sent", domain.ErrUpstreamUnavailable)
-	}
+	n.dispatch(ctx, templateMenteeContactMessage, func(context.Context) ([]Message, error) {
+		return msgs, nil
+	})
 	return len(msgs), nil
 }
 

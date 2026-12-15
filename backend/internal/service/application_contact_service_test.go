@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
@@ -20,12 +21,17 @@ func strPtr(s string) *string { return &s }
 // contactSvc serves app on term-1 of prog-1, whose approved mentors are mentors and whose approved
 // Program Admin count is admins.
 func contactSvc(app *models.Application, mentors []*models.ProgramMentorManagementRow, admins int, notifier *stubNotifier) *service.ApplicationService {
-	repo := &stubAppRepo{getByID: func(_ context.Context, id string) (*models.Application, error) {
+	return contactSvcWithRepo(app, mentors, admins, notifier, &stubAppRepo{})
+}
+
+// contactSvcWithRepo is contactSvc on repo, which serves app; its cooldown stubs are the caller's.
+func contactSvcWithRepo(app *models.Application, mentors []*models.ProgramMentorManagementRow, admins int, notifier *stubNotifier, repo *stubAppRepo) *service.ApplicationService {
+	repo.getByID = func(_ context.Context, id string) (*models.Application, error) {
 		if id != app.ID {
 			return nil, domain.ErrApplicationNotFound
 		}
 		return app, nil
-	}}
+	}
 	terms := &stubTermRepo{getByID: func(_ context.Context, id string) (*models.ProgramTerm, error) {
 		return &models.ProgramTerm{ID: id, ProgramID: "prog-1", Name: "2026 Term 1"}, nil
 	}}
@@ -240,12 +246,98 @@ func TestApplicationService_SendContactMessage_Refusals(t *testing.T) {
 	}
 }
 
-func TestApplicationService_SendContactMessage_ReportsSendFailure(t *testing.T) {
-	notifier := &stubNotifier{contactMessageErr: fmt.Errorf("%w: email service down", domain.ErrUpstreamUnavailable)}
-	svc := contactSvc(acceptedMenteeApp(), contactMentors(), 1, notifier)
+// contactCooldown records the cooldown claims and releases a contactSvcWithRepo repo sees.
+type contactCooldown struct {
+	claims    []string
+	cooldowns []time.Duration
+	releases  []string
+	held      bool
+}
 
-	err := svc.SendContactMessage(context.Background(), "app-1", "mentee-1", models.ApplicationContactInput{ProgramAdmin: true, Message: "Hi"})
+func (c *contactCooldown) repo() *stubAppRepo {
+	return &stubAppRepo{
+		claimContact: func(_ context.Context, id string, cooldown time.Duration) (bool, error) {
+			c.claims = append(c.claims, id)
+			c.cooldowns = append(c.cooldowns, cooldown)
+			if c.held {
+				return false, nil
+			}
+			c.held = true
+			return true, nil
+		},
+		releaseContact: func(_ context.Context, id string) error {
+			c.releases = append(c.releases, id)
+			c.held = false
+			return nil
+		},
+	}
+}
+
+func TestApplicationService_SendContactMessage_Cooldown(t *testing.T) {
+	notifier := &stubNotifier{}
+	cooldown := &contactCooldown{}
+	svc := contactSvcWithRepo(acceptedMenteeApp(), contactMentors(), 1, notifier, cooldown.repo())
+	input := models.ApplicationContactInput{ProgramAdmin: true, Message: "Hi"}
+
+	if err := svc.SendContactMessage(context.Background(), "app-1", "mentee-1", input); err != nil {
+		t.Fatalf("first message: %v", err)
+	}
+	if err := svc.SendContactMessage(context.Background(), "app-1", "mentee-1", input); !errors.Is(err, domain.ErrTooManyRequests) {
+		t.Fatalf("second message err = %v, want ErrTooManyRequests", err)
+	}
+	if len(notifier.contactMessages) != 1 {
+		t.Fatalf("contact messages = %d, want only the first", len(notifier.contactMessages))
+	}
+	if cooldown.cooldowns[0] != 2*time.Minute {
+		t.Fatalf("cooldown = %s, want 2m", cooldown.cooldowns[0])
+	}
+}
+
+// Invalid requests and refused callers never claim the cooldown, so they cannot lock a mentee out.
+func TestApplicationService_SendContactMessage_RefusalsDoNotClaim(t *testing.T) {
+	cooldown := &contactCooldown{}
+	svc := contactSvcWithRepo(acceptedMenteeApp(), contactMentors(), 0, &stubNotifier{}, cooldown.repo())
+
+	_ = svc.SendContactMessage(context.Background(), "app-1", "mentee-1", models.ApplicationContactInput{Message: "Hi"})
+	_ = svc.SendContactMessage(context.Background(), "app-1", "mentee-2", models.ApplicationContactInput{MentorMemberIDs: []string{"member-1"}, Message: "Hi"})
+	_ = svc.SendContactMessage(context.Background(), "app-1", "mentee-1", models.ApplicationContactInput{MentorMemberIDs: []string{"member-9"}, Message: "Hi"})
+	_ = svc.SendContactMessage(context.Background(), "app-1", "mentee-1", models.ApplicationContactInput{ProgramAdmin: true, Message: "Hi"})
+	if len(cooldown.claims) != 0 {
+		t.Fatalf("claims = %v, want none", cooldown.claims)
+	}
+}
+
+func TestApplicationService_SendContactMessage_ReportsSendFailure(t *testing.T) {
+	notifier := &stubNotifier{contactMessageErr: fmt.Errorf("%w: no recipient has an email address", domain.ErrUpstreamUnavailable)}
+	cooldown := &contactCooldown{}
+	svc := contactSvcWithRepo(acceptedMenteeApp(), contactMentors(), 1, notifier, cooldown.repo())
+	input := models.ApplicationContactInput{ProgramAdmin: true, Message: "Hi"}
+
+	err := svc.SendContactMessage(context.Background(), "app-1", "mentee-1", input)
 	if !errors.Is(err, domain.ErrUpstreamUnavailable) {
 		t.Fatalf("err = %v, want ErrUpstreamUnavailable", err)
+	}
+	// The failed send does not hold the cooldown, so the mentee can try again at once.
+	if fmt.Sprint(cooldown.releases) != "[app-1]" {
+		t.Fatalf("releases = %v, want [app-1]", cooldown.releases)
+	}
+	notifier.contactMessageErr = nil
+	if err := svc.SendContactMessage(context.Background(), "app-1", "mentee-1", input); err != nil {
+		t.Fatalf("retry after a failed send: %v", err)
+	}
+}
+
+func TestApplicationService_SendContactMessage_ReportsClaimFailure(t *testing.T) {
+	notifier := &stubNotifier{}
+	dbErr := errors.New("database down")
+	repo := &stubAppRepo{claimContact: func(context.Context, string, time.Duration) (bool, error) { return false, dbErr }}
+	svc := contactSvcWithRepo(acceptedMenteeApp(), contactMentors(), 1, notifier, repo)
+
+	err := svc.SendContactMessage(context.Background(), "app-1", "mentee-1", models.ApplicationContactInput{ProgramAdmin: true, Message: "Hi"})
+	if !errors.Is(err, dbErr) {
+		t.Fatalf("err = %v, want the claim error", err)
+	}
+	if len(notifier.contactMessages) != 0 {
+		t.Fatalf("sent without a claim: %+v", notifier.contactMessages)
 	}
 }

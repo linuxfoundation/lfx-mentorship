@@ -117,6 +117,7 @@ func TestApplicationHandler_SendContactMessage_Errors(t *testing.T) {
 		"not the caller's":      {principal: true, body: body, err: domain.ErrApplicationNotFound, want: http.StatusNotFound, called: true},
 		"not accepted":          {principal: true, body: body, err: domain.ErrInvalidStateTransition, want: http.StatusConflict, called: true},
 		"email service failure": {principal: true, body: body, err: domain.ErrUpstreamUnavailable, want: http.StatusServiceUnavailable, called: true},
+		"sent too recently":     {principal: true, body: body, err: domain.ErrTooManyRequests, want: http.StatusTooManyRequests, called: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			called := false

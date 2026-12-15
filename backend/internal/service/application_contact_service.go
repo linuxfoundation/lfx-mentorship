@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
@@ -17,6 +18,11 @@ import (
 
 // contactMentorPageSize is the largest page the mentor management listing serves.
 const contactMentorPageSize = 50
+
+// contactMessageCooldown is how long after one contact message another is refused for the same
+// application, so one mentee cannot flood their mentors, the Program Admin, the staff copy inbox or
+// the shared send rate. A failed send does not count.
+const contactMessageCooldown = 2 * time.Minute
 
 // ListContacts returns who the caller may message about their own accepted or graduated mentee
 // application: the program's approved mentors and whether it has an approved Program Admin. It
@@ -46,10 +52,10 @@ func (s *ApplicationService) ListContacts(ctx context.Context, id, actorID strin
 }
 
 // SendContactMessage emails the caller's message to the chosen approved mentors of the program and,
-// when asked, its approved Program Admin, waiting for the send. The caller must own the accepted or
-// graduated mentee application, as for ListContacts. Every mentor ID must name an approved mentor
-// of the program; the client never sends an email address. Nothing is stored, and the message is
-// never logged.
+// when asked, its approved Program Admin. The caller must own the accepted or graduated mentee
+// application, as for ListContacts. Every mentor ID must name an approved mentor of the program;
+// the client never sends an email address. A message within contactMessageCooldown of the last one
+// for the application is refused with ErrTooManyRequests. The message is neither stored nor logged.
 func (s *ApplicationService) SendContactMessage(ctx context.Context, id, actorID string, input models.ApplicationContactInput) error {
 	ctx, span := applicationSvcTracer.Start(ctx, "ApplicationService.SendContactMessage")
 	defer span.End()
@@ -79,6 +85,15 @@ func (s *ApplicationService) SendContactMessage(ctx context.Context, id, actorID
 			return fmt.Errorf("%w: the program has no Program Admin to contact", domain.ErrInvalidInput)
 		}
 	}
+	claimed, err := s.repo.ClaimContactMessageSend(ctx, app.ID, contactMessageCooldown)
+	if err != nil {
+		span.RecordError(err)
+		return err
+	}
+	if !claimed {
+		return fmt.Errorf("%w: a message was sent for this application in the last %d minutes; try again later",
+			domain.ErrTooManyRequests, int(contactMessageCooldown.Minutes()))
+	}
 	sent, err := s.notifier.SendMenteeContactMessage(ctx, models.MenteeContactMessage{
 		ApplicationID: app.ID,
 		Mentors:       mentors,
@@ -87,6 +102,10 @@ func (s *ApplicationService) SendContactMessage(ctx context.Context, id, actorID
 	})
 	if err != nil {
 		span.RecordError(err)
+		// A failed send must not hold the cooldown; the request may already be canceled.
+		if releaseErr := s.repo.ReleaseContactMessageSend(context.WithoutCancel(ctx), app.ID); releaseErr != nil {
+			span.RecordError(releaseErr)
+		}
 		return fmt.Errorf("send contact message: %w", err)
 	}
 	slog.InfoContext(ctx, "mentee contact message sent",

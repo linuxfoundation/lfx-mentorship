@@ -216,6 +216,11 @@ type ApplicationRepository interface {
 	ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error)
 	// ReleaseCompletionLetterSend forgets an application's recorded send, so a failed send can be retried.
 	ReleaseCompletionLetterSend(ctx context.Context, id string) error
+	// ClaimContactMessageSend records a mentee's contact message for an application now, unless one
+	// was recorded within cooldown, and reports whether it did.
+	ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error)
+	// ReleaseContactMessageSend forgets an application's recorded contact message, so a failed send can be retried.
+	ReleaseContactMessageSend(ctx context.Context, id string) error
 }
 
 // FileReplacement points a file column at a freshly written object.

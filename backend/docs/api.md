@@ -2183,10 +2183,16 @@ lfx-v2-email-service allows Reply-To only on `linuxfoundation.org` addresses —
 so it tells the recipient to email the mentee and links a `mailto:`. A
 recipient with no email address is skipped; one address gets one email.
 
-The call returns once the email service has taken the emails. It fails only
-when none was sent; a partial failure is logged. The copies for the staff copy
-inbox go in the background. Each send logs the sender, the application and the
-recipient count, never the message.
+The call resolves the recipients and builds the emails, then returns; the
+emails and their copies for the staff copy inbox go in the background, paced by
+the shared `EMAIL_SEND_RATE` like every other notification, and a send failure is
+only logged. Each send logs the sender, the application and the recipient count,
+never the message.
+
+One message is accepted per application every 2 minutes, across all replicas
+(table `contact_message_sends`). A request refused before sending (`400`, `404`,
+`409`) or a send that fails (`503`) does not count, so the caller can retry at
+once.
 
 **Request body**
 ```json
@@ -2208,7 +2214,8 @@ recipient count, never the message.
 | `403` | The caller is not the application's mentee (Heimdall) |
 | `404` | No mentee application with this ID belongs to the caller |
 | `409` | The application is not `accepted` or `graduated` |
-| `503` | No email was sent |
+| `429` | A message was already sent for this application in the last 2 minutes |
+| `503` | The recipients or the program could not be read, or no recipient has an email address |
 
 ---
 
