@@ -5,6 +5,7 @@ package email
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -55,21 +56,32 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 	var recipients []recipientUser
 	sentTo := make([]string, 0, len(contact.Mentors)+1)
 	for _, mentor := range contact.Mentors {
-		user, to, err := n.recipient(ctx, mentor.UserID)
-		if err != nil {
-			n.logger.WarnContext(ctx, "skipping mentor email", "notification", templateMenteeContactMessage, "user_id", mentor.UserID, "error", err)
-			continue
-		}
-		recipients = append(recipients, recipientUser{user: user, email: to})
-		sentTo = append(sentTo, fullName(user, mentor.Name))
-	}
-	if contact.ProgramAdmin {
-		admins, err := n.activeAdmins(ctx, program.ID, templateMenteeContactMessage)
+		r, ok, err := n.contactRecipient(ctx, mentor.UserID)
 		if err != nil {
 			return nil, err
 		}
-		recipients = append(recipients, admins...)
-		if len(admins) > 0 {
+		if ok {
+			recipients = append(recipients, r)
+			sentTo = append(sentTo, fullName(r.user, mentor.Name))
+		}
+	}
+	if contact.ProgramAdmin {
+		members, err := n.activeMembers(ctx, program.ID, models.MemberTypeProgramAdmin)
+		if err != nil {
+			return nil, fmt.Errorf("list program admins: %w", err)
+		}
+		var reached bool
+		for _, m := range members {
+			r, ok, err := n.contactRecipient(ctx, m.UserID)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				recipients = append(recipients, r)
+				reached = true
+			}
+		}
+		if reached {
 			sentTo = append(sentTo, models.ContactProgramAdminLabel)
 		}
 	}
@@ -102,4 +114,19 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 		msgs = append(msgs, msg)
 	}
 	return msgs, nil
+}
+
+// contactRecipient resolves one recipient of a contact message. Unlike the best-effort notifications,
+// a lookup failure fails the message, so a chosen mentor or admin is never dropped silently; only a
+// user found with no email address is skipped (ok is false).
+func (n *Notifier) contactRecipient(ctx context.Context, userID string) (recipientUser, bool, error) {
+	user, to, err := n.recipient(ctx, userID)
+	if errors.Is(err, errNoEmailAddress) {
+		n.logger.WarnContext(ctx, "skipping contact message recipient", "notification", templateMenteeContactMessage, "user_id", userID, "error", err)
+		return recipientUser{}, false, nil
+	}
+	if err != nil {
+		return recipientUser{}, false, err
+	}
+	return recipientUser{user: user, email: to}, true, nil
 }

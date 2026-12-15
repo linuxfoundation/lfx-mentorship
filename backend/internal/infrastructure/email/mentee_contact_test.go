@@ -160,6 +160,28 @@ func TestSendMenteeContactMessage_ReportsBuildFailures(t *testing.T) {
 			t.Fatalf("sent = %+v, want nothing", all)
 		}
 	})
+	// A lookup failure fails the message, unlike a user with no address, so a chosen recipient is never dropped silently.
+	t.Run("mentor lookup fails", func(t *testing.T) {
+		f := contactFixture()
+		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor", "missing-user"))
+		if !errors.Is(err, domain.ErrUserNotFound) {
+			t.Fatalf("err = %v, want the lookup error", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
+	t.Run("program admin lookup fails", func(t *testing.T) {
+		f := contactFixture()
+		f.members.members = append(f.members.members, &models.ProgramMember{ID: "m-missing", UserID: "missing-user"})
+		_, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor"))
+		if !errors.Is(err, domain.ErrUserNotFound) {
+			t.Fatalf("err = %v, want the lookup error", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
 	t.Run("mentee has no email", func(t *testing.T) {
 		f := contactFixture()
 		f.users.users["mentee"].Email = nil

@@ -53,6 +53,10 @@ const profilePageSize = 100
 
 var notifierTracer = otel.Tracer("email-notifier")
 
+// errNoEmailAddress marks a user found with no email address, so a caller can skip that recipient
+// while still failing on a lookup error.
+var errNoEmailAddress = errors.New("no email address")
+
 const (
 	greetingFallback = "there"
 	menteeFallback   = "A mentee"
@@ -1219,7 +1223,7 @@ func (n *Notifier) recipient(ctx context.Context, userID string) (*models.User, 
 	}
 	to := strings.TrimSpace(deref(user.Email))
 	if to == "" {
-		return nil, "", fmt.Errorf("user %s has no email address", userID)
+		return nil, "", fmt.Errorf("user %s: %w", userID, errNoEmailAddress)
 	}
 	return user, to, nil
 }
