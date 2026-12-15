@@ -2194,6 +2194,9 @@ One message is accepted per application every 2 minutes, across all replicas
 `409`) or a send that fails (`503`) does not count, so the caller can retry at
 once.
 
+A database failure while reading the application, the members or the recipients
+is a `500`, as on every other route.
+
 **Request body**
 ```json
 {
@@ -2215,7 +2218,7 @@ once.
 | `404` | No mentee application with this ID belongs to the caller |
 | `409` | The application is not `accepted` or `graduated` |
 | `429` | A message was already sent for this application in the last 2 minutes |
-| `503` | The recipients or the program could not be read, or no recipient has an email address |
+| `503` | No recipient has an email address, so nobody could be emailed |
 
 ---
 
