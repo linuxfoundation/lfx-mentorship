@@ -1,6 +1,6 @@
 {{- /* Copyright The Linux Foundation and each contributor to LFX. */ -}}
 {{- /* SPDX-License-Identifier: MIT */ -}}
 {{template "header" .}}{{template "greeting" (printf "Hi %s," .RecipientName)}}<p><strong>{{.MenteeName}}</strong>, a mentee in the <strong>{{.ProgramName}}</strong> mentorship program, sent you a message.</p>
-{{template "details_start"}}{{template "detail" (detail "Mentee" .MenteeName)}}{{template "detail" (detail "Mentee Email" .MenteeEmail)}}{{template "detail" (detail "Program" .ProgramName)}}{{with .TermName}}{{template "detail" (detail "Term" .)}}{{end}}{{template "detail" (detail "Application Status" .ApplicationStatus)}}{{template "detail" (detail "Sent To" .SentTo)}}<span style="color:#6b7280;">Message:</span><br><span style="color:#111827;white-space:pre-line;">{{.Message}}</span><br>
-{{template "details_end"}}<p>This email cannot be replied to. To answer, email {{.MenteeName}} at <a href="{{.ReplyURL}}">{{.MenteeEmail}}</a>.</p>
+{{template "details_start"}}{{template "detail" (detail "Mentee" .MenteeName)}}{{template "detail" (detail "Mentee Email" .MenteeEmail)}}{{template "detail" (detail "Program" .ProgramName)}}{{with .TermName}}{{template "detail" (detail "Term" .)}}{{end}}{{template "detail" (detail "Application Status" .ApplicationStatus)}}{{with .AlsoSentTo}}{{template "detail" (detail "Also Sent To" .)}}{{end}}<span style="color:#6b7280;">Message:</span><br><span style="color:#111827;white-space:pre-line;">{{.Message}}</span><br>
+{{template "details_end"}}<p><strong>This email cannot be replied to.</strong> To answer, email {{.MenteeName}} at <a href="{{.ReplyURL}}">{{.MenteeEmail}}</a>.</p>
 {{template "button" .ReplyURL}}Email {{.MenteeName}}{{template "button_end"}}{{template "footer" .}}

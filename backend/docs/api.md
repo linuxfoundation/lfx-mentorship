@@ -2177,8 +2177,9 @@ the caller's own `accepted` or `graduated` mentee application. Nothing is
 stored.
 
 Each recipient gets one email with the message, the mentee's name and email
-address, the program, the term, the application status, and everyone the message
-went to (mentor names and "Program Admin"). The email cannot be replied to —
+address, the program, the term, the application status, and everyone else the
+message went to, as "Name (Mentor)" or "Name (Program Admin)". The email cannot
+be replied to —
 lfx-v2-email-service allows Reply-To only on `linuxfoundation.org` addresses —
 so it tells the recipient to email the mentee and links a `mailto:`. A
 recipient with no email address is skipped; one address gets one email.

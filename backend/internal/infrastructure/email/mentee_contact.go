@@ -39,9 +39,21 @@ func (n *Notifier) SendMenteeContactMessage(ctx context.Context, contact models.
 	return len(msgs), nil
 }
 
+// Role labels for the recipients each contact message lists.
+const (
+	contactRoleMentor       = "Mentor"
+	contactRoleProgramAdmin = "Program Admin"
+)
+
+// contactAddressee is one recipient of a contact message and how the others see them listed.
+type contactAddressee struct {
+	recipientUser
+	label string
+}
+
 // menteeContactMessages renders one message per distinct recipient address: the chosen mentors, then
 // the program's approved Program Admins when asked. Each names the mentee, with their address to
-// reply to, and everyone the message went to.
+// reply to, and everyone else the message went to, by name and role.
 func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.MenteeContactMessage) ([]Message, error) {
 	app, term, program, err := n.applicationContext(ctx, contact.ApplicationID)
 	if err != nil {
@@ -52,16 +64,28 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 		return nil, err
 	}
 
-	var recipients []recipientUser
-	sentTo := make([]string, 0, len(contact.Mentors)+1)
-	for _, mentor := range contact.Mentors {
-		r, ok, err := n.contactRecipient(ctx, mentor.UserID)
-		if err != nil {
-			return nil, err
+	var addressees []contactAddressee
+	seen := make(map[string]bool)
+	add := func(userID, fallbackName, role string) error {
+		r, ok, err := n.contactRecipient(ctx, userID)
+		if err != nil || !ok {
+			return err
 		}
-		if ok {
-			recipients = append(recipients, r)
-			sentTo = append(sentTo, fullName(r.user, mentor.Name))
+		addr := strings.ToLower(r.email)
+		if seen[addr] {
+			return nil
+		}
+		seen[addr] = true
+		label := role
+		if name := fullName(r.user, fallbackName); name != "" {
+			label = name + " (" + role + ")"
+		}
+		addressees = append(addressees, contactAddressee{recipientUser: r, label: label})
+		return nil
+	}
+	for _, mentor := range contact.Mentors {
+		if err := add(mentor.UserID, mentor.Name, contactRoleMentor); err != nil {
+			return nil, err
 		}
 	}
 	if contact.ProgramAdmin {
@@ -69,19 +93,10 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 		if err != nil {
 			return nil, fmt.Errorf("list program admins: %w", err)
 		}
-		var reached bool
 		for _, m := range members {
-			r, ok, err := n.contactRecipient(ctx, m.UserID)
-			if err != nil {
+			if err := add(m.UserID, "", contactRoleProgramAdmin); err != nil {
 				return nil, err
 			}
-			if ok {
-				recipients = append(recipients, r)
-				reached = true
-			}
-		}
-		if reached {
-			sentTo = append(sentTo, models.ContactProgramAdminLabel)
 		}
 	}
 
@@ -93,19 +108,19 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 		ProgramName:       program.Name,
 		TermName:          term.Name,
 		ApplicationStatus: app.Status.Label(),
-		SentTo:            strings.Join(sentTo, ", "),
 		Message:           contact.Message,
 		ReplyURL:          "mailto:" + menteeEmail,
 	}
-	seen := make(map[string]bool, len(recipients))
-	msgs := make([]Message, 0, len(recipients))
-	for _, r := range recipients {
-		addr := strings.ToLower(r.email)
-		if seen[addr] {
-			continue
+	msgs := make([]Message, 0, len(addressees))
+	for i, r := range addressees {
+		others := make([]string, 0, len(addressees)-1)
+		for j, o := range addressees {
+			if j != i {
+				others = append(others, o.label)
+			}
 		}
-		seen[addr] = true
 		data.RecipientName = firstName(r.user)
+		data.AlsoSentTo = strings.Join(others, ", ")
 		msg, err := render(templateMenteeContactMessage, r.email, subject, data)
 		if err != nil {
 			return nil, err

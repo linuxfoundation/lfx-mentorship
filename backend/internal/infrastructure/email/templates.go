@@ -124,8 +124,8 @@ type templateData struct {
 	Message string
 	// ApplicationStatus is the label of the mentee's application status.
 	ApplicationStatus string
-	// SentTo names everyone a mentee's message went to: mentor names and "Program Admin".
-	SentTo string
+	// AlsoSentTo names everyone else a mentee's message went to, as "Name (Role)", comma separated.
+	AlsoSentTo string
 	// ReplyURL is a mailto link to the mentee, since the email itself cannot be replied to.
 	ReplyURL   string
 	IssuedDate string
