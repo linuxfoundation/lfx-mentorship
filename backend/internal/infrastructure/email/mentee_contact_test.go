@@ -14,9 +14,11 @@ import (
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 )
 
-// contactFixture is a fixture whose accepted mentee application has two approved Program Admins.
+// contactFixture is a fixture whose accepted mentee application has two approved Program Admins, one
+// of them unnamed.
 func contactFixture() *fixture {
 	f := newFixture()
+	f.users.users["admin1"].Name = strPtr("Ada Admin")
 	f.n.repos.Applications = &applicationRepoStub{app: &models.Application{
 		ID: "a1", ProgramTermID: "t1", UserID: "mentee", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusAccepted,
 	}}
@@ -44,7 +46,13 @@ func TestSendMenteeContactMessage(t *testing.T) {
 	}
 
 	all := byRecipient(f.waitAll(t))
-	for _, to := range []string{"mentor@linuxfoundation.org", "admin1@linuxfoundation.org", "admin2@linuxfoundation.org"} {
+	// Each recipient sees everyone else, by name and role; an unnamed admin by role alone.
+	alsoSentTo := map[string]string{
+		"mentor@linuxfoundation.org": "Ada Admin (Program Admin), Program Admin",
+		"admin1@linuxfoundation.org": "Mo Mentor (Mentor), Program Admin",
+		"admin2@linuxfoundation.org": "Mo Mentor (Mentor), Ada Admin (Program Admin)",
+	}
+	for to, others := range alsoSentTo {
 		msg, ok := all[to]
 		if !ok {
 			t.Fatalf("no email to %s: %+v", to, all)
@@ -54,7 +62,7 @@ func TestSendMenteeContactMessage(t *testing.T) {
 		}
 		mustContain(t, "text", msg.Text,
 			"Mia Mentee, a mentee in the Kernel <Dev> mentorship program, sent you a message.",
-			"Mentee: Mia Mentee\nMentee Email: mentee@linuxfoundation.org\nProgram: Kernel <Dev>\nTerm: Fall 2026\nApplication Status: Accepted\nSent To: Mo Mentor, Program Admin\n",
+			"Mentee: Mia Mentee\nMentee Email: mentee@linuxfoundation.org\nProgram: Kernel <Dev>\nTerm: Fall 2026\nApplication Status: Accepted\nAlso Sent To: "+others+"\n",
 			"Message:\nWhere is my <b>certificate</b>?\nThanks\n",
 			"This email cannot be replied to. To answer, email Mia Mentee at mentee@linuxfoundation.org.",
 		)
@@ -62,6 +70,7 @@ func TestSendMenteeContactMessage(t *testing.T) {
 			"Where is my &lt;b&gt;certificate&lt;/b&gt;?",
 			`href="mailto:mentee@linuxfoundation.org"`,
 			"Kernel &lt;Dev&gt;",
+			"<strong>This email cannot be replied to.</strong>",
 		)
 		if strings.Contains(msg.HTML, "<b>certificate</b>") {
 			t.Fatalf("html did not escape the message:\n%s", msg.HTML)
@@ -88,9 +97,9 @@ func TestSendMenteeContactMessage_MentorsOnly(t *testing.T) {
 	if len(sent) != 1 || sent[0].To != "mentor@linuxfoundation.org" {
 		t.Fatalf("sent = %+v, want the mentor only", sent)
 	}
-	mustContain(t, "text", sent[0].Text, "Sent To: Mo Mentor\n")
-	if strings.Contains(sent[0].Text, "Program Admin") {
-		t.Fatalf("names the Program Admin when not sent to them:\n%s", sent[0].Text)
+	// The only recipient has nobody else to list.
+	if strings.Contains(sent[0].Text, "Also Sent To") || strings.Contains(sent[0].HTML, "Also Sent To") {
+		t.Fatalf("lists other recipients when there are none:\n%s", sent[0].Text)
 	}
 }
 
@@ -106,9 +115,13 @@ func TestSendMenteeContactMessage_OneEmailPerAddress(t *testing.T) {
 	if sent != 3 {
 		t.Fatalf("recipients = %d, want 3", sent)
 	}
-	if got := f.wait(t); len(got) != 3 {
+	got := f.wait(t)
+	if len(got) != 3 {
 		t.Fatalf("sent = %+v, want one email per address", got)
 	}
+	// The mentor is listed once, as a mentor, and never to themselves.
+	mustContain(t, "text", byRecipient(got)["admin1@linuxfoundation.org"].Text, "Also Sent To: Mo Mentor (Mentor), Program Admin\n")
+	mustContain(t, "text", byRecipient(got)["mentor@linuxfoundation.org"].Text, "Also Sent To: Ada Admin (Program Admin), Program Admin\n")
 }
 
 func TestSendMenteeContactMessage_SkipsRecipientWithoutEmail(t *testing.T) {

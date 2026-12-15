@@ -11,10 +11,6 @@ const MaxContactMessageLength = 2000
 // most a dozen approved mentors; the cap only bounds a malformed request.
 const MaxContactMentors = 50
 
-// ContactProgramAdminLabel names the Program Admin recipient in the email. The admin's own name is
-// never shown to the mentee, so the label stands in for it.
-const ContactProgramAdminLabel = "Program Admin"
-
 // ApplicationMentorContact is an approved mentor of the program that a mentee may message. It carries
 // no email address; UserID stays on the server to address the email.
 type ApplicationMentorContact struct {
