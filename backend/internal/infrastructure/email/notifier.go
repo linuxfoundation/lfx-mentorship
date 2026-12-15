@@ -1166,6 +1166,12 @@ func adminContacts(admins []recipientUser) []adminContact {
 // profile holds what the user typed. An account with a full name needs no name parts. A failed
 // profile lookup keeps what was filled so far.
 func (n *Notifier) user(ctx context.Context, userID string) (*models.User, error) {
+	return n.resolveUser(ctx, userID, false)
+}
+
+// resolveUser is user, except that when strict a failed profile lookup is returned rather than
+// logged, so a caller that must not drop a recipient never mistakes it for a missing address.
+func (n *Notifier) resolveUser(ctx context.Context, userID string, strict bool) (*models.User, error) {
 	user, err := n.repos.Users.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -1188,6 +1194,9 @@ func (n *Notifier) user(ctx context.Context, userID string) (*models.User, error
 	for offset := 0; missing(); {
 		page, meta, err := n.repos.Profiles.List(ctx, models.UserProfileFilter{UserID: userID, Limit: profilePageSize, Offset: offset})
 		if err != nil {
+			if strict {
+				return nil, fmt.Errorf("profile fallback for user %s: %w", userID, err)
+			}
 			n.logger.WarnContext(ctx, "profile fallback unavailable", "user_id", userID, "error", err)
 			break
 		}

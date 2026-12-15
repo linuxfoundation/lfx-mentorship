@@ -18,6 +18,7 @@ The gateway-authorized API uses canonical resource paths:
 
 - Self-service user and profile mutations use `/me` and `/me/profiles`.
 - User application reads use `/me/applications`; a graduate emails their completion letter again with `/me/applications/{id}/completion-letter`.
+- An accepted or graduated mentee lists who they may message with `GET /applications/{id}/contacts` and messages them with `POST /applications/{id}/contacts/message`.
 - Mentor self-service program requests use `/me/program-memberships`.
 - Program admins list their programs with `/me/programs`.
 - Project admins list a project's programs with `/projects/{project_uid}/programs`, and a foundation's with `include_subprojects=true`.
@@ -2134,6 +2135,90 @@ replicas. A send that fails does not count, so the caller can retry at once.
 | `409` | The application is not `graduated` |
 | `429` | The letter was already sent for this application in the last 10 minutes |
 | `503` | The email service did not take the letter |
+
+---
+
+#### `GET /v1/applications/{id}/contacts` 🔒
+
+Lists who the caller may message about their own `accepted` or `graduated`
+mentee application: the program's `approved` mentors with an LF account, by
+name (or LF username when unnamed), and whether the program has an `approved`
+Program Admin. It never returns an email address, and never the admin's name.
+
+Heimdall checks `mentee` on `mentorship_application:{id}`; the service also
+requires the application to be the caller's own.
+
+**Response** `200`
+```json
+{
+  "mentors": [{ "member_id": "6f1c…", "name": "Ada Lovelace" }],
+  "has_program_admin": true
+}
+```
+
+`mentors` is `[]` when the program has none.
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `401` | No signed-in user |
+| `403` | The caller is not the application's mentee (Heimdall) |
+| `404` | No mentee application with this ID belongs to the caller |
+| `409` | The application is not `accepted` or `graduated` |
+
+---
+
+#### `POST /v1/applications/{id}/contacts/message` 🔒
+
+Emails the caller's message to the chosen mentors and, when asked, every
+`approved` Program Admin of the program (template `mentee_contact_message`), for
+the caller's own `accepted` or `graduated` mentee application. Nothing is
+stored.
+
+Each recipient gets one email with the message, the mentee's name and email
+address, the program, the term, the application status, and everyone the message
+went to (mentor names and "Program Admin"). The email cannot be replied to —
+lfx-v2-email-service allows Reply-To only on `linuxfoundation.org` addresses —
+so it tells the recipient to email the mentee and links a `mailto:`. A
+recipient with no email address is skipped; one address gets one email.
+
+The call resolves the recipients and builds the emails, then returns; the
+emails and their copies for the staff copy inbox go in the background, paced by
+the shared `EMAIL_SEND_RATE` like every other notification, and a send failure is
+only logged. Each send logs the sender, the application and the recipient count,
+never the message.
+
+One message is accepted per application every 2 minutes, across all replicas
+(table `contact_message_sends`). A request refused before sending (`400`, `404`,
+`409`) or a send that fails (`503`) does not count, so the caller can retry at
+once.
+
+A database failure while reading the application, the members or the recipients
+is a `500`, as on every other route.
+
+**Request body**
+```json
+{
+  "mentor_member_ids": ["6f1c…"],   // approved mentors of the program, from GET …/contacts; at most 50
+  "program_admin": true,
+  "message": "Plain text, 1 to 2,000 characters after trimming"
+}
+```
+
+**Response** `204`
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `400` | Blank or over-long message, no recipient, more than 50 mentors, a member ID that is not an approved mentor of the program, or `program_admin` when the program has no approved Program Admin |
+| `401` | No signed-in user |
+| `403` | The caller is not the application's mentee (Heimdall) |
+| `404` | No mentee application with this ID belongs to the caller |
+| `409` | The application is not `accepted` or `graduated` |
+| `429` | A message was already sent for this application in the last 2 minutes |
+| `503` | No recipient has an email address, so nobody could be emailed |
 
 ---
 

@@ -41,6 +41,8 @@ type stubAppRepo struct {
 	listRemindersDue  func(context.Context, time.Time) ([]*models.PrerequisiteReminderCandidate, error)
 	claimLetter       func(context.Context, string, time.Duration) (bool, error)
 	releaseLetter     func(context.Context, string) error
+	claimContact      func(context.Context, string, time.Duration) (bool, error)
+	releaseContact    func(context.Context, string) error
 }
 
 func (m *stubAppRepo) GetByID(ctx context.Context, id string) (*models.Application, error) {
@@ -158,6 +160,18 @@ func (m *stubAppRepo) ClaimCompletionLetterSend(ctx context.Context, id string, 
 func (m *stubAppRepo) ReleaseCompletionLetterSend(ctx context.Context, id string) error {
 	if m.releaseLetter != nil {
 		return m.releaseLetter(ctx, id)
+	}
+	return nil
+}
+func (m *stubAppRepo) ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	if m.claimContact != nil {
+		return m.claimContact(ctx, id, cooldown)
+	}
+	return true, nil
+}
+func (m *stubAppRepo) ReleaseContactMessageSend(ctx context.Context, id string) error {
+	if m.releaseContact != nil {
+		return m.releaseContact(ctx, id)
 	}
 	return nil
 }
@@ -467,6 +481,8 @@ type stubNotifier struct {
 	prerequisiteReminders     []string
 	graduationLetters         []string
 	graduationLetterErr       error
+	contactMessages           []models.MenteeContactMessage
+	contactMessageErr         error
 }
 
 func (n *stubNotifier) NotifyProgramSubmitted(_ context.Context, _, submitterID string) {
@@ -516,6 +532,17 @@ func (n *stubNotifier) NotifyMenteeGraduated(_ context.Context, _ string)   { n.
 func (n *stubNotifier) SendMenteeGraduationLetter(_ context.Context, applicationID string) error {
 	n.graduationLetters = append(n.graduationLetters, applicationID)
 	return n.graduationLetterErr
+}
+func (n *stubNotifier) SendMenteeContactMessage(_ context.Context, message models.MenteeContactMessage) (int, error) {
+	n.contactMessages = append(n.contactMessages, message)
+	if n.contactMessageErr != nil {
+		return 0, n.contactMessageErr
+	}
+	recipients := len(message.Mentors)
+	if message.ProgramAdmin {
+		recipients++
+	}
+	return recipients, nil
 }
 func (n *stubNotifier) NotifyMenteeTaskAssigned(_ context.Context, _ string) {
 	n.taskAssignedCalls++

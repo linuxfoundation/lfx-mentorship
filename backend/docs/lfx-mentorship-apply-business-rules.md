@@ -28,6 +28,7 @@ On `mentorship_application`, `manager` resolves to the program's writers, so it 
 | `POST /v1/programs/{programID}/terms/{id}/applications` | `viewer` on program | Apply as a mentee (also reapplies when there is no live application and the latest is `withdrawn`) |
 | `POST /v1/applications/{id}/reapply` | `mentee` on application | Reapply to the term of your own application |
 | `POST /v1/applications/{id}/withdraw` | `mentee` on application | Mentee self-withdraw |
+| `GET /v1/applications/{id}/contacts`, `POST /v1/applications/{id}/contacts/message` | `mentee` on application | An accepted or graduated mentee messages their mentors or Program Admin |
 | `POST /v1/applications/{id}/withdraw-for-mentee` | `manager` on application (Program Admin) | Staff-assisted withdraw |
 | `PATCH /v1/applications/{id}/status` | `manager` on application (Program Admin) | Status change |
 | `POST /v1/programs/{programID}/terms/{id}/applications/bulk-decline` | `writer` on program | Decline all `pending` in a term |

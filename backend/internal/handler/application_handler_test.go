@@ -33,6 +33,21 @@ type stubApplicationSvc struct {
 	bulkDecline        func(ctx context.Context, termID, actorID string) (int, error)
 	listPastMentees    func(ctx context.Context, termID string) ([]*models.Application, error)
 	sendLetter         func(ctx context.Context, id, actorID string) error
+	listContacts       func(ctx context.Context, id, actorID string) (*models.ApplicationContacts, error)
+	sendContact        func(ctx context.Context, id, actorID string, in models.ApplicationContactInput) error
+}
+
+func (s *stubApplicationSvc) ListContacts(ctx context.Context, id, actorID string) (*models.ApplicationContacts, error) {
+	if s.listContacts != nil {
+		return s.listContacts(ctx, id, actorID)
+	}
+	return &models.ApplicationContacts{Mentors: []models.ApplicationMentorContact{}}, nil
+}
+func (s *stubApplicationSvc) SendContactMessage(ctx context.Context, id, actorID string, in models.ApplicationContactInput) error {
+	if s.sendContact != nil {
+		return s.sendContact(ctx, id, actorID, in)
+	}
+	return nil
 }
 
 func (s *stubApplicationSvc) ListByUser(ctx context.Context, userID string, f models.ApplicationFilter) ([]*models.Application, *models.PaginationMeta, error) {
