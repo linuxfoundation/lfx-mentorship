@@ -707,7 +707,17 @@ var requester = models.UserPrincipal{UserID: "user-1", LFID: "user-1-lfid", Emai
 
 const selfMemberID = "0b9e4d2a-7c61-4e35-8f1d-3a2b6c9d4e17"
 
+// publishedProgRepo serves a published program whose mentor requests are open.
 func publishedProgRepo() *stubProgRepo {
+	return &stubProgRepo{
+		getByID: func(_ context.Context, id string) (*models.Program, error) {
+			return &models.Program{ID: id, Status: models.ProgramStatusPublished, AcceptMentorRequests: true, MentorRequestsOpen: true}, nil
+		},
+	}
+}
+
+// closedRequestsProgRepo serves a published program whose mentor requests are not open.
+func closedRequestsProgRepo() *stubProgRepo {
 	return &stubProgRepo{
 		getByID: func(_ context.Context, id string) (*models.Program, error) {
 			return &models.Program{ID: id, Status: models.ProgramStatusPublished}, nil
@@ -850,11 +860,53 @@ func TestProgramMemberService_RequestMentorship_ConflictsWithExistingRow(t *test
 					return nil, nil
 				},
 			}
+			// The conflict wins over closed mentor requests, so an invited or
+			// requested mentor is told about the row they already have.
+			for name, progRepo := range map[string]*stubProgRepo{"open": publishedProgRepo(), "closed": closedRequestsProgRepo()} {
+				n := &stubNotifier{}
+				svc := newMemberSvc(memberRepo, progRepo, n)
+				_, err := svc.RequestMentorship(context.Background(), selfProgramID, requester)
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Errorf("requests %s: expected ErrConflict, got %v", name, err)
+				}
+				if n.adminMentorRequestedCalls != 0 {
+					t.Errorf("requests %s: NotifyAdminMentorRequested called %d times; want 0", name, n.adminMentorRequestedCalls)
+				}
+			}
+		})
+	}
+}
+
+func TestProgramMemberService_RequestMentorship_RefusedWhenRequestsClosed(t *testing.T) {
+	for name, existing := range map[string]*models.ProgramMember{
+		"new request":       nil,
+		"withdrawn request": {ID: "existing", MemberType: models.MemberTypeMentor, Status: memberStatus(models.ProgramMemberStatusWithdrawn)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			memberRepo := &stubMemberRepo{
+				findByUserAndType: func(context.Context, string, string, models.MemberType) (*models.ProgramMember, error) {
+					if existing == nil {
+						return nil, domain.ErrProgramMemberNotFound
+					}
+					return existing, nil
+				},
+				create: func(context.Context, string, models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
+					t.Fatal("no row may be created while mentor requests are closed")
+					return nil, nil
+				},
+				updateIfStatus: func(context.Context, string, []models.ProgramMemberStatus, models.ProgramMemberUpdateInput) (*models.ProgramMember, error) {
+					t.Fatal("a withdrawn row must not be reopened while mentor requests are closed")
+					return nil, nil
+				},
+			}
 			n := &stubNotifier{}
-			svc := newMemberSvc(memberRepo, publishedProgRepo(), n)
+			svc := newMemberSvc(memberRepo, closedRequestsProgRepo(), n)
 			_, err := svc.RequestMentorship(context.Background(), selfProgramID, requester)
-			if !errors.Is(err, domain.ErrConflict) {
-				t.Errorf("expected ErrConflict, got %v", err)
+			if !errors.Is(err, domain.ErrIneligible) {
+				t.Fatalf("expected ErrIneligible, got %v", err)
+			}
+			if !strings.Contains(err.Error(), "not accepting mentor requests") {
+				t.Errorf("error = %q; want it to say the program is not accepting mentor requests", err)
 			}
 			if n.adminMentorRequestedCalls != 0 {
 				t.Errorf("NotifyAdminMentorRequested called %d times; want 0", n.adminMentorRequestedCalls)

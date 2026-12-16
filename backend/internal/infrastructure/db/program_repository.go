@@ -43,6 +43,7 @@ const programSelectCols = `
 	programs.description, programs.logo_url, programs.website_url, programs.repo_link,
 	programs.code_of_conduct, programs.industry, programs.color, programs.lfid,
 	programs.cii_project_id, programs.accept_applications,
+	programs.accept_mentor_requests, ` + sqlMentorRequestsOpen + ` AS mentor_requests_open,
 	programs.terms_and_conditions, programs.discover_sort_rank,
 	COALESCE(pfs.amount_raised, 0) AS amount_raised,
 	programs.task_templates, programs.created_on, programs.updated_on`
@@ -51,8 +52,23 @@ const programSelectCols = `
 const programReturningCols = `
 	id, lf_project_uid AS project_uid, lf_project_slug AS project_slug, lf_project_name AS project_name, lf_project_logo_url AS project_logo_url, name, slug, status, is_paid, description, logo_url, website_url, repo_link,
 	code_of_conduct, industry, color, lfid, cii_project_id, accept_applications,
+	accept_mentor_requests, ` + sqlMentorRequestsOpen + ` AS mentor_requests_open,
 	terms_and_conditions, discover_sort_rank, 0::numeric AS amount_raised,
 	task_templates, created_on, updated_on`
+
+// sqlHasUnendedTerm is true for a programs row with an open term whose end date is
+// still in the future.
+const sqlHasUnendedTerm = `EXISTS (
+	SELECT 1 FROM program_terms pt
+	WHERE pt.program_id = programs.id
+	  AND pt.status = 'open'
+	  AND pt.end_date_time > NOW()
+)`
+
+// sqlMentorRequestsOpen is Program.MentorRequestsOpen for a programs row: published,
+// accepting mentor requests, and with a term that has not ended.
+const sqlMentorRequestsOpen = `(programs.status = '` + string(models.ProgramStatusPublished) + `'
+	AND programs.accept_mentor_requests AND ` + sqlHasUnendedTerm + `)`
 
 const programsWithFundingFrom = `
 	FROM programs
@@ -63,7 +79,7 @@ func scanProgram(row pgx.Row) (*models.Program, error) {
 	err := row.Scan(
 		&p.ID, &p.ProjectUID, &p.ProjectSlug, &p.ProjectName, &p.ProjectLogoURL, &p.Name, &p.Slug, &p.Status, &p.IsPaid, &p.Description, &p.LogoURL,
 		&p.WebsiteURL, &p.RepoLink, &p.CodeOfConduct, &p.Industry, &p.Color, &p.LFID,
-		&p.CIIProjectID, &p.AcceptApplications, &p.TermsAndConditions,
+		&p.CIIProjectID, &p.AcceptApplications, &p.AcceptMentorRequests, &p.MentorRequestsOpen, &p.TermsAndConditions,
 		&p.DiscoverSortRank, &p.AmountRaised, &p.TaskTemplates,
 		&p.CreatedOn, &p.UpdatedOn,
 	)
@@ -437,6 +453,9 @@ func (r *ProgramRepository) List(ctx context.Context, filter models.ProgramFilte
 	if filter.Search != "" {
 		args = append(args, containsPattern(filter.Search))
 		where += fmt.Sprintf(` AND programs.name ILIKE $%d`, len(args))
+	}
+	if filter.MentorRequestsOpen {
+		where += ` AND ` + sqlMentorRequestsOpen
 	}
 
 	var total int
@@ -940,8 +959,8 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 		INSERT INTO programs (
 			id, lf_project_uid, lf_project_slug, lf_project_name, lf_project_logo_url, name, slug, status, is_paid,
 			description, logo_url, website_url, repo_link, code_of_conduct, industry, color, lfid, cii_project_id,
-			accept_applications, terms_and_conditions, task_templates
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+			accept_applications, accept_mentor_requests, terms_and_conditions, task_templates
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 		RETURNING` + programReturningCols
 
 	p, err := scanProgram(tx.QueryRow(ctx, q,
@@ -949,7 +968,7 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 		input.Name, input.Slug, input.Status, input.IsPaid,
 		input.Description, input.LogoURL, input.WebsiteURL, input.RepoLink,
 		input.CodeOfConduct, input.Industry, input.Color, input.LFID, input.CIIProjectID,
-		input.AcceptApplications, input.TermsAndConditions,
+		input.AcceptApplications, input.AcceptMentorRequests, input.TermsAndConditions,
 		nilIfEmpty(input.TaskTemplates),
 	))
 	if err != nil {
@@ -1133,7 +1152,8 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 			accept_applications = COALESCE($15, accept_applications),
 			terms_and_conditions= COALESCE($16, terms_and_conditions),
 			discover_sort_rank  = COALESCE($17, discover_sort_rank),
-			task_templates      = COALESCE($18, task_templates)
+			task_templates      = COALESCE($18, task_templates),
+			accept_mentor_requests = COALESCE($19, accept_mentor_requests)
 		WHERE id = $1
 		RETURNING id`
 
@@ -1149,7 +1169,7 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 		input.Description, input.LogoURL, input.WebsiteURL, input.RepoLink,
 		input.CodeOfConduct, input.Industry, input.Color, input.LFID, input.CIIProjectID,
 		input.AcceptApplications, input.TermsAndConditions, input.DiscoverSortRank,
-		nilIfEmpty(input.TaskTemplates),
+		nilIfEmpty(input.TaskTemplates), input.AcceptMentorRequests,
 	).Scan(&updatedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, domain.ErrProgramNotFound
