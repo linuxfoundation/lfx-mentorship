@@ -2,7 +2,7 @@
 title: Mentors FAQ
 description: Common questions about mentoring an LFX Mentorship program.
 tags: [faq, mentors, invitation, request, reviews, eligibility, conflict of interest]
-last_updated: 2026-11-24
+last_updated: 2026-12-16
 display_order: 9
 intercom_collection: LFX Mentorship
 ---
@@ -26,6 +26,12 @@ There is no fixed number of hours. You need enough time to guide your mentees th
 ## How do I get onto a program?
 
 Either a Program Admin invites you by email, or you request the program from **Mentor Profile** → **Edit Mentor Profile** → **Select LFX Mentorship** in LFX, the Linux Foundation's software platform, and the Program Admin approves it.
+
+## Why can't I find a program to request?
+
+You can ask to join a program only while it accepts mentor requests. Its Program Admin chooses this with the **Accept mentor requests** setting, and requests stop by themselves once every term of the program has ended. Programs that do not accept requests are not listed. Ask the Program Admin to invite you instead.
+
+If requests close while you are choosing, LFX tells you the program is no longer accepting mentor requests. A request you already sent stays open, and the Program Admin can still approve or decline it.
 
 ## Why doesn't my invitation link work?
 

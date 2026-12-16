@@ -46,13 +46,15 @@ type MentorFilter struct {
 
 // ProgramFilter constrains list queries for programs.
 type ProgramFilter struct {
-	Limit           int
-	Offset          int
-	Status          string // programs.status: pending | published | hidden | rejected | archived
-	Search          string // ilike on name
-	Skill           string // catalog only: case-insensitive exact match on a program skill
-	DiscoveryStatus string // catalog only: acceptance | in-progress | completed
-	SortBy          string // catalog only: accepting_first | completed_first | name_asc | name_desc | updated_oldest | updated_newest
+	Limit  int
+	Offset int
+	Status string // programs.status: pending | published | hidden | rejected | archived
+	Search string // ilike on name
+	// MentorRequestsOpen keeps only programs a mentor can ask to join now (Program.MentorRequestsOpen).
+	MentorRequestsOpen bool
+	Skill              string // catalog only: case-insensitive exact match on a program skill
+	DiscoveryStatus    string // catalog only: acceptance | in-progress | completed
+	SortBy             string // catalog only: accepting_first | completed_first | name_asc | name_desc | updated_oldest | updated_newest
 }
 
 // AdministeredProgramFilter constrains the caller's administered programs list.

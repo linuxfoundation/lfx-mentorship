@@ -86,6 +86,8 @@ type enrollmentRequest struct {
 	Terms            []enrollmentTermRequest `json:"terms"`
 	Prerequisites    json.RawMessage         `json:"prerequisites,omitempty"`
 	TermsAccepted    bool                    `json:"termsAccepted"`
+	// AcceptMentorRequests is the "Accept mentor requests" setting; omitted means off.
+	AcceptMentorRequests bool `json:"acceptMentorRequests"`
 }
 
 type enrollmentTermRequest struct {
@@ -211,6 +213,8 @@ func (h *ProgramHandler) List(w http.ResponseWriter, r *http.Request) {
 		Offset: offset,
 		Status: string(models.ProgramStatusPublished),
 		Search: r.URL.Query().Get("search"),
+		// mentor_requests_open=true keeps the programs a mentor can ask to join now.
+		MentorRequestsOpen: r.URL.Query().Get("mentor_requests_open") == "true",
 	})
 	if err != nil {
 		Error(w, err)
@@ -519,20 +523,21 @@ func (h *ProgramHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	enrollment := models.ProgramEnrollmentInput{
 		Program: models.ProgramCreateInput{
-			ProjectUID:         &request.ProjectID,
-			ProjectSlug:        request.ProjectSlug,
-			ProjectName:        request.ProjectName,
-			ProjectLogoURL:     request.ProjectLogoURL,
-			Name:               request.Name,
-			Slug:               enrollmentSlug(request.Name),
-			Description:        request.Description,
-			RepoLink:           request.RepositoryURL,
-			WebsiteURL:         request.WebsiteURL,
-			CodeOfConduct:      request.CodeOfConductURL,
-			Industry:           request.Industry,
-			CIIProjectID:       request.CIIProjectID,
-			TermsAndConditions: request.TermsAccepted,
-			LFID:               &principal.Username,
+			ProjectUID:           &request.ProjectID,
+			ProjectSlug:          request.ProjectSlug,
+			ProjectName:          request.ProjectName,
+			ProjectLogoURL:       request.ProjectLogoURL,
+			Name:                 request.Name,
+			Slug:                 enrollmentSlug(request.Name),
+			Description:          request.Description,
+			RepoLink:             request.RepositoryURL,
+			WebsiteURL:           request.WebsiteURL,
+			CodeOfConduct:        request.CodeOfConductURL,
+			Industry:             request.Industry,
+			CIIProjectID:         request.CIIProjectID,
+			TermsAndConditions:   request.TermsAccepted,
+			AcceptMentorRequests: request.AcceptMentorRequests,
+			LFID:                 &principal.Username,
 		},
 		Terms:         terms,
 		Skills:        request.Skills,

@@ -24,6 +24,7 @@ Authoritative entity reference. Schema source of truth: `backend/db/migrations/0
 | `lfid` | TEXT | nullable | owner LFID |
 | `cii_project_id` | TEXT | nullable | optional |
 | `accept_applications` | BOOLEAN | DEFAULT false | denormalised flag |
+| `accept_mentor_requests` | BOOLEAN | NOT NULL DEFAULT false | "Accept mentor requests" setting (#505); mentors can ask to join only while it is on and an open term has not ended |
 | `terms_and_conditions` | BOOLEAN | DEFAULT false | |
 | `task_templates` | JSONB | nullable | prerequisite task template list |
 | `created_on` | TIMESTAMPTZ | DEFAULT NOW() | |

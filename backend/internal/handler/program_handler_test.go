@@ -20,6 +20,7 @@ import (
 )
 
 type stubProgramSvc struct {
+	list                       func(context.Context, models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error)
 	listCatalog                func(context.Context, models.ProgramFilter) ([]*models.ProgramCatalogItem, *models.PaginationMeta, error)
 	getCatalog                 func(context.Context, string) (*models.ProgramCatalogItem, error)
 	getByID                    func(context.Context, string) (*models.Program, error)
@@ -52,7 +53,10 @@ func (s *stubProgramSvc) GetBySlug(ctx context.Context, id string) (*models.Prog
 	}
 	return &models.Program{ID: id, Status: models.ProgramStatusPublished}, nil
 }
-func (s *stubProgramSvc) List(context.Context, models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error) {
+func (s *stubProgramSvc) List(ctx context.Context, f models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error) {
+	if s.list != nil {
+		return s.list(ctx, f)
+	}
 	return []*models.Program{}, &models.PaginationMeta{}, nil
 }
 func (s *stubProgramSvc) GetEnrollmentTemplate(context.Context, string) (*models.ProgramEnrollmentTemplate, error) {
@@ -1080,6 +1084,68 @@ func TestProgramHandler_Create_MapsIndustry(t *testing.T) {
 	}
 	if captured.Program.Industry == nil || *captured.Program.Industry != "Cloud Native" {
 		t.Fatalf("industry = %v; want Cloud Native", captured.Program.Industry)
+	}
+}
+
+func TestProgramHandler_Create_MapsAcceptMentorRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "omitted", want: false},
+		{name: "on", body: `"acceptMentorRequests":true,`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured models.ProgramEnrollmentInput
+			h := handler.NewProgramHandler(&stubProgramSvc{
+				createEnrollment: func(_ context.Context, input models.ProgramEnrollmentInput) (*models.Program, error) {
+					captured = input
+					return &models.Program{ID: "p1"}, nil
+				},
+			})
+			body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","skills":["Go"],"termsAccepted":true,` + tc.body +
+				`"terms":[{"name":"Spring","startDate":"2026-03-01","endDate":"2026-05-31","applicationStartDate":"2026-01-15","applicationEndDate":"2026-02-15"}]}`
+			r := requestWithPrincipal(httptest.NewRequest(http.MethodPost, "/v1/programs", strings.NewReader(body)), "creator-1")
+			w := httptest.NewRecorder()
+			h.Create(w, r)
+
+			if w.Code != http.StatusCreated {
+				t.Fatalf("got %d; want 201: %s", w.Code, w.Body.String())
+			}
+			if captured.Program.AcceptMentorRequests != tc.want {
+				t.Errorf("AcceptMentorRequests = %v; want %v", captured.Program.AcceptMentorRequests, tc.want)
+			}
+		})
+	}
+}
+
+func TestProgramHandler_List_MentorRequestsOpenFilter(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{query: "", want: false},
+		{query: "?mentor_requests_open=true", want: true},
+		{query: "?mentor_requests_open=false", want: false},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			var captured models.ProgramFilter
+			h := handler.NewProgramHandler(&stubProgramSvc{
+				list: func(_ context.Context, f models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error) {
+					captured = f
+					return []*models.Program{}, &models.PaginationMeta{}, nil
+				},
+			})
+			w := httptest.NewRecorder()
+			h.List(w, httptest.NewRequest(http.MethodGet, "/v1/programs"+tc.query, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("got %d; want 200", w.Code)
+			}
+			if captured.MentorRequestsOpen != tc.want || captured.Status != string(models.ProgramStatusPublished) {
+				t.Errorf("filter = %+v; want MentorRequestsOpen=%v on published programs", captured, tc.want)
+			}
+		})
 	}
 }
 

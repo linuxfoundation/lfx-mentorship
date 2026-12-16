@@ -36,6 +36,9 @@ var lfidPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$`)
 // invite then becomes an email invitation; any other member is ineligible.
 var errNoLFAccount = errors.New("no LF account uses email")
 
+// errMentorRequestsClosed refuses a mentor request on a program whose mentor requests are not open.
+var errMentorRequestsClosed = fmt.Errorf("%w: this program is not accepting mentor requests", domain.ErrIneligible)
+
 // autheliaTokenPrefix marks input auth-service's Authelia backend resolves as a bearer token.
 const autheliaTokenPrefix = "authelia"
 
@@ -588,6 +591,11 @@ func (s *ProgramMemberService) ListMine(ctx context.Context, userID string, filt
 // existing row is a conflict: a declined request cannot be re-requested,
 // matching the applications rule (FR-030).
 //
+// A new request and a reopened one are both refused with ErrIneligible unless
+// the program's mentor requests are open (#505): its Program Admin accepts them
+// and it has a term that has not ended. An existing row is still a conflict, so
+// an invited or requested mentor keeps that answer.
+//
 // No invite email is sent: the caller asked to join and needs no invitation.
 // The program's active admins are told about the request instead.
 func (s *ProgramMemberService) RequestMentorship(ctx context.Context, programID string, user models.UserPrincipal) (*models.ProgramMember, error) {
@@ -631,6 +639,9 @@ func (s *ProgramMemberService) RequestMentorship(ctx context.Context, programID 
 	existing, err := s.repo.FindByProgramUserAndType(ctx, programID, user.UserID, models.MemberTypeMentor)
 	switch {
 	case errors.Is(err, domain.ErrProgramMemberNotFound):
+		if !prog.MentorRequestsOpen {
+			return nil, errMentorRequestsClosed
+		}
 		m, err := s.repo.Create(ctx, programID, models.ProgramMemberCreateInput{
 			ID:         uuid.New().String(),
 			UserID:     user.UserID,
@@ -656,6 +667,9 @@ func (s *ProgramMemberService) RequestMentorship(ctx context.Context, programID 
 			current = *existing.Status
 		}
 		return nil, fmt.Errorf("%w: a mentor membership for this program is already %q", domain.ErrConflict, current)
+	}
+	if !prog.MentorRequestsOpen {
+		return nil, errMentorRequestsClosed
 	}
 
 	m, err := s.repo.UpdateIfStatus(ctx, existing.ID, []models.ProgramMemberStatus{models.ProgramMemberStatusWithdrawn}, models.ProgramMemberUpdateInput{Status: &requested, Email: email})

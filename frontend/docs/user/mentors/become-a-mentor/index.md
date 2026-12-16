@@ -2,7 +2,7 @@
 title: Become a Mentor
 description: How to create your LFX Mentorship mentor profile and ask to mentor a program.
 tags: [mentors, profile, register, lf-id, request]
-last_updated: 2026-10-26
+last_updated: 2026-12-16
 display_order: 1
 intercom_collection: LFX Mentorship
 ---
@@ -20,6 +20,8 @@ A mentor profile is what Program Admins and applicants see. It has to exist befo
 2. Sign in with your LF account.
 3. Fill in the mentor registration form and save it.
 4. To join a program, open **Mentor Profile** → **Edit Mentor Profile** → **Select LFX Mentorship** in LFX and pick the program you want to mentor. Selecting it sends the request.
+
+The list shows only the programs that accept mentor requests now: the Program Admin has turned on **Accept mentor requests**, and the program has a term that has not ended. If the program you want is not listed, ask its Program Admin to invite you.
 
 ## After completing
 

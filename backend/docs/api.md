@@ -545,6 +545,8 @@ Programs are the top-level entity for a mentorship offering.
   "accept_applications": true,
   "terms_and_conditions": true,
   "discover_sort_rank":  1,
+  "accept_mentor_requests": true,
+  "mentor_requests_open": true,
   "amount_raised":       50000.00,
   "task_templates": [
     {
@@ -558,6 +560,14 @@ Programs are the top-level entity for a mentorship offering.
   "updated_on": "2026-01-01T00:00:00Z"
 }
 ```
+
+`accept_mentor_requests` is the Program Admin's "Accept mentor requests" setting,
+`false` by default. `mentor_requests_open` is derived on read: `true` while the
+program is `published`, the setting is on, and the program has an `open` term
+whose `end_date_time` is in the future. It is the rule
+[`POST /v1/me/program-memberships`](#post-v1meprogram-memberships-) applies, so
+requests close by themselves after the last term ends and open again when a new
+term is added.
 
 **Status lifecycle**: `pending → published | rejected`;
 `published ↔ hidden`; `published | hidden → archived`. See [§15](#15-domain-state-machines).
@@ -647,6 +657,7 @@ Always returns `published` programs.
 | Parameter | Values | Description |
 |---|---|---|
 | `search` | string | Case-insensitive match on program name |
+| `mentor_requests_open` | `true` | Only programs a mentor can ask to join now (`mentor_requests_open` is `true`); any other value is ignored |
 | `limit` / `offset` | — | Pagination |
 
 **Response** `200`
@@ -1081,7 +1092,8 @@ The backend reads the project's slug, name, and logo from Project Service by `pr
   "prerequisites": [
     { "name": "Contribution PR", "description": "...", "required": true, "requireFile": false, "dueDate": null }
   ],
-  "termsAccepted":    true                                    // required; must be true
+  "termsAccepted":    true,                                   // required; must be true
+  "acceptMentorRequests": false                               // optional; "Accept mentor requests", default false
 }
 ```
 
@@ -1105,6 +1117,7 @@ Update program fields. Status cannot be changed here: a body with `status` retur
   "repo_link":   "https://...",
   "lfid":        "alice", // the program's creator: set while empty; once set, the same LFID in any case is kept and another is a 400
   "skills":      ["Go", "Kubernetes"],
+  "accept_mentor_requests": true, // the "Accept mentor requests" setting
   "terms": [
     {
       "id":                     "b3c1...",
@@ -1863,6 +1876,9 @@ Lists the caller's program memberships in any status, newest first.
 Requests to mentor a program. Creates a `mentor` row for the caller with
 `status = "requested"`. If the caller already has a `withdrawn` mentor row for
 the program, that row is reset to `requested` instead. No invite email is sent.
+Both are refused unless the program's `mentor_requests_open` is `true`. Invitations
+by a Program Admin, and approving or declining a request already waiting, do not
+depend on it.
 
 **Request body**
 ```json
@@ -1879,6 +1895,7 @@ the program, that row is reset to `requested` instead. No invite email is sent.
 | `401` | No signed-in user |
 | `404` | The program does not exist, or is not visible to every signed-in user (`rejected`, `archived`, `hidden`) |
 | `409` | The caller already has a mentor row in `invited`, `requested`, `pending`, `approved`, or `declined`, or the row changed concurrently |
+| `422` | The program is not accepting mentor requests: `accept_mentor_requests` is off, or it has no term that has not ended. Message: `eligibility criteria not met: this program is not accepting mentor requests` |
 
 ---
 
