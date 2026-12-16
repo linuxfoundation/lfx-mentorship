@@ -61,7 +61,7 @@ const programReturningCols = `
 const sqlHasUnendedTerm = `EXISTS (
 	SELECT 1 FROM program_terms pt
 	WHERE pt.program_id = programs.id
-	  AND pt.status = 'open'
+	  AND pt.status = '` + string(models.ProgramTermStatusOpen) + `'
 	  AND pt.end_date_time > NOW()
 )`
 

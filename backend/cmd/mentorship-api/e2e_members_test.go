@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	emailapi "github.com/linuxfoundation/lfx-v2-email-service/pkg/api"
 )
 
@@ -274,6 +276,7 @@ func TestE2EMentorInvites(t *testing.T) {
 		// their mentor profile, asks to join; accepting approves that request.
 		e2e.fakes.addAccount(fakeAccount{Username: "late-signup", Email: address, Name: "Late Signup"})
 		invitee := signIn(t, "late-signup")
+		setMentorRequests(t, admin, p.ID, true)
 		var req member
 		invitee.mustJSON(t, http.MethodPost, "/me/program-memberships", map[string]any{"program_id": p.ID}, http.StatusCreated, &req)
 		var accepted member
@@ -481,6 +484,10 @@ func TestE2EMentorRequests(t *testing.T) {
 	p := publishProgram(t, admin, "Request Program")
 	mentor := signIn(t, "volunteer")
 
+	// A program does not accept mentor requests until its Program Admin turns them on (#505).
+	mentor.call(t, http.MethodPost, "/me/program-memberships", map[string]any{"program_id": p.ID}).expect(http.StatusUnprocessableEntity)
+	setMentorRequests(t, admin, p.ID, true)
+
 	var req member
 	mentor.mustJSON(t, http.MethodPost, "/me/program-memberships", map[string]any{"program_id": p.ID}, http.StatusCreated, &req)
 	if req.Status != "requested" || req.UserID != mentor.ID {
@@ -507,6 +514,48 @@ func TestE2EMentorRequests(t *testing.T) {
 		admin.mustJSON(t, http.MethodPatch, "/programs/"+p.ID+"/members/"+req.ID, map[string]any{"status": "declined"}, http.StatusOK, nil)
 		awaitEmail(t, mentor.Email, "was declined", 1)
 		mentor.call(t, http.MethodPost, "/me/program-memberships", map[string]any{"program_id": p.ID}).expect(http.StatusConflict)
+	})
+
+	t.Run("turning mentor requests off refuses new requests", func(t *testing.T) {
+		setMentorRequests(t, admin, p.ID, false)
+		signIn(t, "late-volunteer").call(t, http.MethodPost, "/me/program-memberships", map[string]any{"program_id": p.ID}).expect(http.StatusUnprocessableEntity)
+		// A PATCH that leaves the setting out keeps it.
+		setMentorRequests(t, admin, p.ID, true)
+		var renamed requestSettings
+		admin.mustJSON(t, http.MethodPatch, "/programs/"+p.ID, map[string]any{"name": "Request Program Renamed"}, http.StatusOK, &renamed)
+		if !renamed.AcceptMentorRequests || !renamed.MentorRequestsOpen {
+			t.Fatalf("after a PATCH without the setting: %+v", renamed)
+		}
+	})
+
+	t.Run("a program created accepting mentor requests takes them once published", func(t *testing.T) {
+		body := enrollmentBody("Accepting Request Program", newProject(t, "proj-"+uuid.NewString()[:8]))
+		body["acceptMentorRequests"] = true
+		var created struct {
+			ID string `json:"id"`
+			requestSettings
+		}
+		admin.mustJSON(t, http.MethodPost, "/programs", body, http.StatusCreated, &created)
+		if !created.AcceptMentorRequests || created.MentorRequestsOpen {
+			t.Fatalf("created: %+v; want the setting on and requests closed until published", created)
+		}
+		uploadLogo(t, admin, created.ID).expect(http.StatusCreated)
+		approver(t).mustJSON(t, http.MethodPost, "/programs/"+created.ID+"/decision", map[string]any{"status": "published"}, http.StatusOK, nil)
+
+		var open struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		anonymous().mustJSON(t, http.MethodGet, "/programs?mentor_requests_open=true", nil, http.StatusOK, &open)
+		var openIDs []string
+		for _, item := range open.Data {
+			openIDs = append(openIDs, item.ID)
+		}
+		if !slices.Contains(openIDs, created.ID) {
+			t.Fatalf("open programs %v; want %s listed", openIDs, created.ID)
+		}
+		signIn(t, "eager-volunteer").call(t, http.MethodPost, "/me/program-memberships", map[string]any{"program_id": created.ID}).expect(http.StatusCreated)
 	})
 
 	t.Run("request validation", func(t *testing.T) {
@@ -570,4 +619,20 @@ func TestE2EMentorCandidates(t *testing.T) {
 	admin.call(t, http.MethodGet, "/programs/"+pending.ID+"/mentor-candidates?search=carla", nil).expect(http.StatusBadRequest)
 	admin.call(t, http.MethodGet, "/programs/00000000-0000-4000-8000-000000000000/mentor-candidates?search=carla", nil).expect(http.StatusNotFound)
 	anonymous().call(t, http.MethodGet, path+"carla", nil).expect(http.StatusUnauthorized)
+}
+
+// requestSettings is the "Accept mentor requests" part of a program response.
+type requestSettings struct {
+	AcceptMentorRequests bool `json:"accept_mentor_requests"`
+	MentorRequestsOpen   bool `json:"mentor_requests_open"`
+}
+
+// setMentorRequests turns the program's "Accept mentor requests" setting on or off with PATCH, and checks the response.
+func setMentorRequests(t *testing.T, admin *actor, programID string, accept bool) {
+	t.Helper()
+	var got requestSettings
+	admin.mustJSON(t, http.MethodPatch, "/programs/"+programID, map[string]any{"accept_mentor_requests": accept}, http.StatusOK, &got)
+	if got.AcceptMentorRequests != accept || got.MentorRequestsOpen != accept {
+		t.Fatalf("PATCH accept_mentor_requests=%v: %+v", accept, got)
+	}
 }
