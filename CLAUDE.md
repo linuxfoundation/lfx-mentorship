@@ -49,6 +49,8 @@ specs/            feature specs and task lists
 
 **User docs** — the guides served at `/docs` on the public site live in `frontend/docs/user/` (one `index.md` per page, with frontmatter), not at the repo root as in lfx-crowdfunding: the frontend image is built from `frontend/`, so the docs must sit inside it to ship. Support syncs this folder into Intercom as the "LFX Mentorship" collection, so keep the path stable.
 
+**Keep the user docs current** — a change that alters what a user sees or can do updates the matching article in the same PR: `frontend/docs/user/` here for the public site and the FAQs, `docs/user/mentorship/` in [lfx-self-serve](https://github.com/linuxfoundation/lfx-self-serve) for Self Serve screens (that repo's `.claude/rules/development-rules.md` covers its own PRs). A backend change surfaced in Self Serve links the Self Serve PR that carries the docs, and still checks the FAQs here. State it in the PR description: the doc files changed, the linked PR, or "No user docs impact" with a one-line reason. A feature still behind a flag is not documented as available.
+
 **Commands** — from `backend/`: `make build`, `make test`, `make lint`, `make license-check`, `make db-migrate`. From `frontend/`: `pnpm dev`, `pnpm build`, `pnpm lint`, `pnpm format:check`, `pnpm test:e2e:smoke` and `pnpm test:e2e:journey` (Playwright against a deployed environment — see `frontend/e2e/README.md`). The frontend is pnpm-only and needs **Node 22+** (the toolchain uses `node:sqlite`, which Node 20 does not have).
 
 ## Deployment
@@ -97,6 +99,7 @@ Before creating or updating a PR, review the entire diff and verify:
 - **Tests** — every non-trivial behavior is covered; error paths tested alongside happy paths
 - **Clear architecture** — interfaces, packages, and responsibilities are well-defined and easy to follow
 - **Terminology** — no banned terms (see **Terminology** above)
+- **User docs** — updated or linked, or the PR says "No user docs impact" and why (see **Keep the user docs current** above)
 
 ## Status
 
