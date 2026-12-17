@@ -1,8 +1,8 @@
 ---
 title: Mentees FAQ
-description: Common questions about mentee applications, withdrawals, tasks and graduation.
-tags: [faq, mentees, applications, withdraw, re-open, graduation, tasks, stipend, evaluation]
-last_updated: 2026-12-10
+description: Common questions about mentee applications, withdrawals, tasks, contacting your mentors and graduation.
+tags: [faq, applications, withdraw, re-open, graduation, tasks, stipend, evaluation, contact]
+last_updated: 2026-12-17
 display_order: 9
 intercom_collection: LFX Mentorship
 ---
@@ -63,6 +63,15 @@ A **Declined** application is not put straight back to **Accepted**. A Program A
 ## Where are my tasks?
 
 Under **My Tasks** in LFX at [app.lfx.dev/mentorship/mentee](https://app.lfx.dev/mentorship/mentee). Tasks set before you are accepted are part of your application; tasks set after you are accepted are the term's work.
+
+## How do I contact my mentors or Program Admin?
+
+Once you are accepted, and after you graduate, you can message them from LFX. Open your mentee overview at [app.lfx.dev/mentorship/mentee](https://app.lfx.dev/mentorship/mentee) and choose **Contact Mentors/Admin** on the program's card. In **To**, pick **Program Admin**, one or more of your mentors, or both. Write your message and choose **Send**.
+
+- You don't need anyone's email address, and none is shown to you. **Program Admin** reaches all of the program's admins without naming them.
+- Each person gets an email with your message, your name and email address, and who else it went to. They reply to your email address directly, so answers come to your inbox, not to LFX.
+- Your message is not saved in LFX. It is plain text, up to 2,000 characters, and you can send one message per application every 2 minutes.
+- The option isn't offered while your application is still under review. If the program has no mentors or Program Admin to contact, the form says so. In either case, see "How do I get help?" in the [Getting Started FAQ](../../getting-started/faq/).
 
 ## How am I evaluated?
 
