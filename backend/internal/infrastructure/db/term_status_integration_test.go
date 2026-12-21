@@ -109,6 +109,39 @@ func TestProgramTermRepositoryIntegration_CloseEnded(t *testing.T) {
 	}
 }
 
+// A term whose applications close on its last day stays open past its own end until the application
+// cutoff, 12:00 UTC the next day, so the job must not close it on applicants still entitled to apply.
+func TestProgramTermRepositoryIntegration_CloseEndedWaitsForApplicationCutoff(t *testing.T) {
+	pool := integrationPool(t)
+	f := seedIntegrationFixture(t, pool)
+	ctx := context.Background()
+	repo := NewProgramTermRepository(pool)
+
+	const termID = "00000000-0000-0000-0000-000000000721"
+	// Both ends at the last millisecond of 1 November, as Self Serve writes them.
+	end := time.Date(2026, 11, 1, 23, 59, 59, 999_000_000, time.UTC)
+	if _, err := pool.Exec(ctx, `INSERT INTO program_terms (id, program_id, name, status, application_start_date, application_end_date, start_date_time, end_date_time)
+		VALUES ($1, $2, 'Same-day ends', 'open', $3, $4, $3, $4)`, termID, f.ProgramID, end.AddDate(0, -3, 0), end); err != nil {
+		t.Fatalf("insert term: %v", err)
+	}
+
+	beforeCutoff := time.Date(2026, 11, 2, 11, 59, 59, 0, time.UTC)
+	if ids, err := repo.ListEndedIDs(ctx, beforeCutoff); err != nil || slices.Contains(ids, termID) {
+		t.Fatalf("ListEndedIDs before the cutoff = %v, err = %v; want the term left open", ids, err)
+	}
+	if _, err := repo.CloseEnded(ctx, termID, beforeCutoff); !errors.Is(err, domain.ErrInvalidStateTransition) {
+		t.Fatalf("CloseEnded before the cutoff err = %v; want ErrInvalidStateTransition", err)
+	}
+
+	atCutoff := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	if ids, err := repo.ListEndedIDs(ctx, atCutoff); err != nil || !slices.Contains(ids, termID) {
+		t.Fatalf("ListEndedIDs at the cutoff = %v, err = %v; want the term", ids, err)
+	}
+	if term, err := repo.CloseEnded(ctx, termID, atCutoff); err != nil || term.Status != models.ProgramTermStatusClosed {
+		t.Fatalf("CloseEnded at the cutoff = %+v, err = %v; want the term closed", term, err)
+	}
+}
+
 // A reopen locks only its application, not the term. CloseEnded must wait for one in flight and see
 // the reopened pending mentee, rather than close the term on it.
 func TestProgramTermRepositoryIntegration_CloseEndedWaitsForReopen(t *testing.T) {
@@ -153,7 +186,7 @@ func TestProgramTermRepositoryIntegration_CloseEndedIsAudited(t *testing.T) {
 	pool := integrationPool(t)
 	fixture := seedIntegrationFixture(t, pool)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `UPDATE program_terms SET end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE program_terms SET application_start_date = NOW() - interval '4 days', application_end_date = NOW() - interval '3 days', end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
 		t.Fatal(err)
 	}
 	paused := NewProgramTermRepository(pool)

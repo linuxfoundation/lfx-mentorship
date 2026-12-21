@@ -504,18 +504,20 @@ func (r *ProgramTermRepository) CloseWithBulkDecline(ctx context.Context, id str
 	return updated, applications, nil
 }
 
-// endedTermSQL matches an open term, aliased pt, that ended before $1 and has no pending or accepted
-// mentee application left: the rule of legacy's update-program-terms-active job. Applications are
-// mentee-only (mentors join a program through program_members), and the role filter keeps it so.
+// endedTermSQL matches an open term, aliased pt, that ended before $1, whose application window has
+// closed by $1, and that has no pending or accepted mentee application left: the rule of legacy's
+// update-program-terms-active job. The window check keeps a term whose applications close on its last
+// day open until sqlTermApplicationCutoff, past the term's own end. Applications are mentee-only
+// (mentors join a program through program_members), and the role filter keeps it so.
 // NOTE: status literals must stay in sync with models.ProgramTermStatus and models.ApplicationStatus.
 const endedTermSQL = `
 	pt.status = 'open' AND pt.end_date_time < $1
+	AND (pt.application_end_date IS NULL OR ($1::timestamptz AT TIME ZONE 'UTC') >= ` + sqlTermApplicationCutoff + `)
 	AND NOT EXISTS (
 		SELECT 1 FROM applications a
 		WHERE a.program_term_id = pt.id AND a.role = 'mentee' AND a.status IN ('pending', 'accepted'))`
 
-// ListEndedIDs returns the IDs of the open terms that ended before now and have no pending or
-// accepted mentee application left, oldest end first.
+// ListEndedIDs returns the IDs of the open terms that match endedTermSQL at now, oldest end first.
 func (r *ProgramTermRepository) ListEndedIDs(ctx context.Context, now time.Time) ([]string, error) {
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.ListEndedIDs")
 	defer span.End()
@@ -565,7 +567,7 @@ func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now t
 		return nil, fmt.Errorf("check ended term: %w", err)
 	}
 	if !ended {
-		return nil, fmt.Errorf("%w: term is no longer open, ended and free of pending or accepted mentee applications", domain.ErrInvalidStateTransition)
+		return nil, fmt.Errorf("%w: term is no longer open, ended, past its application cutoff and free of pending or accepted mentee applications", domain.ErrInvalidStateTransition)
 	}
 
 	updated, err := closeTerm(ctx, tx, r.audit, id)

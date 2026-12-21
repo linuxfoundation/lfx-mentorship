@@ -2,7 +2,7 @@
 title: Mentees FAQ
 description: Common questions about mentee applications, withdrawals, tasks, contacting your mentors and graduation.
 tags: [faq, applications, withdraw, re-open, graduation, tasks, stipend, evaluation, contact]
-last_updated: 2026-12-17
+last_updated: 2026-12-21
 display_order: 9
 intercom_collection: LFX Mentorship
 ---
@@ -63,6 +63,10 @@ A **Declined** application is not put straight back to **Accepted**. A Program A
 ## Where are my tasks?
 
 Under **My Tasks** in LFX at [app.lfx.dev/mentorship/mentee](https://app.lfx.dev/mentorship/mentee). Tasks set before you are accepted are part of your application; tasks set after you are accepted are the term's work.
+
+## When does a deadline end?
+
+A deadline date lasts until the end of that day everywhere, wherever you are. Applications close, and a task becomes past due, once the date has ended in the last timezone on Earth (UTC−12): at 12:00 UTC on the next day. For example, a deadline of December 17 lasts until 3:59 AM PST, 11:59 AM UTC or 5:29 PM IST on December 18. If it is still the deadline date on your clock, you can still apply or submit.
 
 ## How do I contact my mentors or Program Admin?
 

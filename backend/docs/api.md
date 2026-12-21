@@ -1708,8 +1708,8 @@ terms:
 
 The rows for a published program are checked in order, and the first match
 wins. A program with one term taking applications and another already running
-is `accepting`. The application window is compared by UTC calendar day, with
-both days included, as it is for applying. The term window compares
+is `accepting`. The application window opens at 00:00 UTC on its start date and
+closes at 12:00 UTC the day after its end date, as it does for applying. The term window compares
 `start_date_time` and `end_date_time` with the current time.
 
 #### `GET /v1/me/programs` 🔒
@@ -2086,7 +2086,7 @@ Submit an application to a term.
 **Guards enforced**:
 1. Only mentees apply: `role` is optional, defaults to `mentee`, and any other value is a `400`. Mentors request to join through `POST /v1/programs/{id}/members`.
 2. Term must have `status = "open"`.
-3. Today must fall within the application window: both `application_start_date` and `application_end_date` set, compared by UTC calendar day with both days inclusive. A term missing either date takes no applications.
+3. Today must fall within the application window: both `application_start_date` and `application_end_date` set, opens at 00:00 UTC on the start date and closes at 12:00 UTC the day after the end date (the end of the end date in UTC−12), whatever time of day either date was stored with. A term missing either date takes no applications.
 4. The caller must have a mentee profile, created only after confirming the eligibility criteria.
 5. No existing non-withdrawn application for this user+term (reapplication from `declined` is permanently blocked; reapplication from `withdrawn` is allowed while the window is open).
 6. Fewer than 3 withdrawn applications for this user+term — once a user has withdrawn 3, no further application to the term is accepted.
