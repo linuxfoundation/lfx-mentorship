@@ -142,7 +142,7 @@ func TestAuditTermIntegration_BulkEditThroughProgramUpdate(t *testing.T) {
 func TestAuditTermIntegration_CloseEndedUsesTheServiceActor(t *testing.T) {
 	pool := integrationPool(t)
 	fixture := seedIntegrationFixture(t, pool)
-	if _, err := pool.Exec(context.Background(), `UPDATE program_terms SET end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE program_terms SET application_start_date = NOW() - interval '4 days', application_end_date = NOW() - interval '3 days', end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
 		t.Fatal(err)
 	}
 	terms := NewProgramTermRepository(pool)
