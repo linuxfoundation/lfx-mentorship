@@ -186,7 +186,7 @@ func TestProgramTermRepositoryIntegration_CloseEndedIsAudited(t *testing.T) {
 	pool := integrationPool(t)
 	fixture := seedIntegrationFixture(t, pool)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `UPDATE program_terms SET end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE program_terms SET application_start_date = NOW() - interval '4 days', application_end_date = NOW() - interval '3 days', end_date_time = NOW() - interval '1 day' WHERE id = $1`, fixture.OpenTerm); err != nil {
 		t.Fatal(err)
 	}
 	paused := NewProgramTermRepository(pool)

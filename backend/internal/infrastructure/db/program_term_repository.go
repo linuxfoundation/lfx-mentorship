@@ -567,7 +567,7 @@ func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now t
 		return nil, fmt.Errorf("check ended term: %w", err)
 	}
 	if !ended {
-		return nil, fmt.Errorf("%w: term is no longer open, ended and free of pending or accepted mentee applications", domain.ErrInvalidStateTransition)
+		return nil, fmt.Errorf("%w: term is no longer open, ended, past its application cutoff and free of pending or accepted mentee applications", domain.ErrInvalidStateTransition)
 	}
 
 	updated, err := closeTerm(ctx, tx, r.audit, id)
