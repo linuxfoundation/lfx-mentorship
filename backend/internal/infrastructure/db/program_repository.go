@@ -601,13 +601,13 @@ func catalogLimitOffset(filter models.ProgramFilter) (limit, offset int) {
 }
 
 // Term-derived discovery predicates, matching ProgramTerm.DiscoveryLabel / public catalog status.
-// The application window is compared by UTC calendar day, both days inclusive, as
-// ProgramTerm.ApplicationWindow does.
+// As in ProgramTerm.ApplicationWindow, the application window opens at 00:00 UTC on its start date
+// and closes 36 hours after 00:00 UTC on its end date: the end of that date in UTC−12.
 const (
 	// sqlTermAcceptsApplications is ProgramTerm.AcceptsApplications for the program_terms row aliased pt.
 	sqlTermAcceptsApplications = `pt.status = 'open'
-		  AND (NOW() AT TIME ZONE 'UTC')::date
-		      BETWEEN (pt.application_start_date AT TIME ZONE 'UTC')::date AND (pt.application_end_date AT TIME ZONE 'UTC')::date`
+		  AND (NOW() AT TIME ZONE 'UTC')::date >= (pt.application_start_date AT TIME ZONE 'UTC')::date
+		  AND (NOW() AT TIME ZONE 'UTC') < (pt.application_end_date AT TIME ZONE 'UTC')::date + INTERVAL '36 hours'`
 	sqlHasAcceptingTerm = `EXISTS (
 		SELECT 1 FROM program_terms pt
 		WHERE pt.program_id = programs.id

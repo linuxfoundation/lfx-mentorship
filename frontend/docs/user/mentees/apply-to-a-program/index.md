@@ -2,7 +2,7 @@
 title: Apply to a Program
 description: How to apply to an LFX Mentorship program, what the prerequisites are, and what happens next.
 tags: [mentees, apply, application, prerequisites, cover-letter, declined]
-last_updated: 2026-11-02
+last_updated: 2026-12-21
 display_order: 2
 intercom_collection: LFX Mentorship
 ---
@@ -14,7 +14,7 @@ Applying happens in LFX, the Linux Foundation's software platform. This site is 
 - You need a mentee profile. See [Become a Mentee](../become-a-mentee/).
 - You may have at most **three** open applications at a time. Withdrawing one frees a slot.
 - Check the program's prerequisites on its page first — several ask for a resume, a cover letter on set topics, a coding challenge, or school enrollment verification.
-- Check **Applications close** in the program sidebar.
+- Check **Applications close** in the program sidebar. Applications stay open until that date is over on your clock, wherever you are.
 
 ## Steps
 

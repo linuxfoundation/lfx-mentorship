@@ -77,7 +77,7 @@ flowchart TD
     RV -- No --> E400R[400 role must be mentee]
     RV -- Yes --> TS{"term.status = open?"}
     TS -- No --> E1[ErrIneligible: applications not open]
-    TS -- Yes --> WIN{"Application window<br/>(UTC days, inclusive)"}
+    TS -- Yes --> WIN{"Application window<br/>(start date 00:00 UTC to<br/>12:00 UTC after end date)"}
     WIN -- unset --> E2a[ErrIneligible: no application window]
     WIN -- upcoming --> E2[ErrIneligible: window not opened yet]
     WIN -- closed --> E3[ErrIneligible: window has closed]
@@ -109,7 +109,7 @@ flowchart TD
 | 5 | `role` defaults to `mentee` and must be `mentee`; mentors request to join through `POST /programs/{id}/members` (FR-023) | service L266–268 | 400 |
 | 6 | Status is always `pending` on create | service L274 | — |
 | 7 | Term `status = open` | service L282 | ErrIneligible |
-| 8 | Today is inside the application window: both dates set, compared by UTC calendar day, both days inclusive | service L285 (`ProgramTerm.ApplicationWindow`) | ErrIneligible |
+| 8 | Now is inside the application window: both dates set; it opens at 00:00 UTC on the start date and closes at 12:00 UTC the day after the end date (the end of the end date in UTC−12), whatever time of day either date was stored with | service L285 (`ProgramTerm.ApplicationWindow`) | ErrIneligible |
 | 9 | The applicant has a mentee profile, which can only be created after confirming the eligibility criteria (FR-025, FR-028) | service L294 | ErrIneligible |
 | 10 | The application that decides eligibility is the live (non-withdrawn) one for term + user + role, or else the latest withdrawn one | repo `FindByTermAndUser` L986 | — |
 | 11 | That application is `declined` → no reapply | service L311 | ErrConflict |
@@ -185,7 +185,7 @@ Notifications:
 |---|---|---|
 | Applicant = authenticated user | ❌ on PUT re-apply | ✅ always |
 | Term belongs to program | ❌ on PUT | ✅ |
-| Term open + inside application window | ✅ (UTC day, end inclusive) | ✅ (UTC day, both days inclusive) |
+| Term open + inside application window | ✅ (UTC day, end inclusive) | ✅ (start date 00:00 UTC to 12:00 UTC after the end date) |
 | Missing window dates | treated as **not accepting** | treated as **not accepting** |
 | Program must be published | — | ✅ |
 | Mentee profile required | ✅ | ✅ |
@@ -210,7 +210,7 @@ A review of the apply flow found 13 gaps. All 13 are closed: 12 by a code change
 | `hold` status (gap 10) | Dropped, as `02-target-architecture.md` says. Spec FR-040 is struck |
 | Graduated mentees (gap 3) | Blocked from applying again, as in legacy |
 | Mentor applications through the apply route (gap 5) | Not allowed: the apply route is mentee-only |
-| Application window (gaps 6, 7) | Legacy rule: both dates required, compared by UTC calendar day, both days inclusive |
+| Application window (gaps 6, 7) | Both dates required, as in legacy. The window closes at the end of its end date in UTC−12, 12 hours after legacy (lfx-mentorship#536) |
 
 ### Summary
 
@@ -274,7 +274,8 @@ A review of the apply flow found 13 gaps. All 13 are closed: 12 by a code change
 **Gap 7: window boundary.**
 - **Before:** exact timestamps, so an end date stored at midnight closed at 00:00 on the advertised day.
 - **After:** compared by UTC calendar day with both days inclusive. The window opens at 00:00 UTC on the start date and closes after 23:59:59 UTC on the end date, whatever time of day was stored.
-- **Writers:** Self Serve sends every term's window as UTC-aligned instants: the start date as `YYYY-MM-DDT00:00:00Z` and the end date as `YYYY-MM-DDT23:59:59.999Z` (`toMentorshipUpstreamTermDates` in `apps/lfx-one/src/server/helpers/mentorship-enroll.helper.ts`, used by program create and update and the term routes). For those dates the day comparison matches the stored instants. A date stored at local midnight in a zone west of UTC would stay open into the next UTC day.
+- **Since lfx-mentorship#536:** the end date lasts until the end of that date in UTC−12, so the window closes at 12:00 UTC the day after the end date instead of 00:00 UTC. The start is unchanged.
+- **Writers:** Self Serve sends every term's window as UTC-aligned instants: the start date as `YYYY-MM-DDT00:00:00Z` and the end date as `YYYY-MM-DDT23:59:59.999Z` (`toMentorshipUpstreamTermDates` in `apps/lfx-one/src/server/helpers/mentorship-enroll.helper.ts`, used by program create and update and the term routes). Only the UTC date of each stored instant counts, so the window does not close at the stored end instant. A date stored at local midnight in a zone west of UTC falls on the next UTC date, and its window closes a day later.
 - **Tests:** same as gap 6.
 
 **Gap 8: apply-target ignored program status.**

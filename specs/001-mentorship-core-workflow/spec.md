@@ -210,9 +210,9 @@ the program_admin can manage the program's visibility and terms throughout its l
 - **FR-015**: System MUST store `application_start_date` and `application_end_date`
   on each term.
 - **FR-016**: System MUST permit a mentee to apply only when the term `status = open`
-  AND the current date falls within the application window. As in legacy, the window
-  is compared by UTC calendar day with both days inclusive, and a term missing either
-  window date takes no applications. Submit, the apply page and the discovery label
+  AND the current time falls within the application window. The window opens at
+  00:00 UTC on its start date and closes at the end of its end date in UTC−12
+  (12:00 UTC the next day), and a term missing either window date takes no applications. Submit, the apply page and the discovery label
   (FR-017) apply this one rule.
 - **FR-017**: System MUST derive a public discovery label from term status and
   application window per the following mapping: open + window in future → "Coming
