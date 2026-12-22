@@ -19,6 +19,10 @@ You can apply to a program again in a later term. You cannot have two open appli
 
 In LFX, the Linux Foundation's software platform, open your mentee overview at [app.lfx.dev/mentorship/mentee](https://app.lfx.dev/mentorship/mentee) and withdraw from the application. Withdrawing frees one of your three slots.
 
+## I've been accepted but can't take part — what do I do?
+
+Contact your Program Admin as soon as you can. In your mentee overview at [app.lfx.dev/mentorship/mentee](https://app.lfx.dev/mentorship/mentee), choose **Contact Mentors/Admin** on the program's card and pick **Program Admin**. See "How do I contact my mentors or Program Admin?" below.
+
 ## My application says "declined" — can I reapply?
 
 Yes, you can reapply — to a different program, or to a later term of the same program. **Declined** is the status for any application that is not taken on; it is not a ban.
