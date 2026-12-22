@@ -55,9 +55,9 @@ No, mentees are not employees of the Linux Foundation, and anything agreed betwe
 
 ## How do I get help?
 
-Select **Contact support** at the bottom of this site. Support chat is in LFX Self Serve, so sign in there and use the chat button. You can also email [mentorship@linuxfoundation.org](mailto:mentorship@linuxfoundation.org).
+Select **Contact support** at the bottom of this site. Support chat is in LFX Self Serve, so sign in there and use the chat button.
 
-To report a breach of the [Standards of Excellence](../standards-of-excellence/), email the same address. Report harassment through the project's own Code of Conduct process.
+Report a breach of the [Standards of Excellence](../standards-of-excellence/) through the support chat, with any evidence such as screenshots. Report harassment through the reporting process in the project's own Code of Conduct.
 
 ## Do I need an account to browse?
 

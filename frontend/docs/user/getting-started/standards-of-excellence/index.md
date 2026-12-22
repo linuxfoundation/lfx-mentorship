@@ -19,7 +19,7 @@ You must also follow the Code of Conduct of the project your mentorship is with,
 
 Send any evidence, such as screenshots, with your report.
 
-- **A breach of these Standards** — email [mentorship@linuxfoundation.org](mailto:mentorship@linuxfoundation.org).
+- **A breach of these Standards** — contact support through the support chat in LFX Self Serve.
 - **Harassment** — use the reporting process in the project's own Code of Conduct.
 
 ## Respect volunteers' time
