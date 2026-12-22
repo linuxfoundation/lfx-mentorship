@@ -7,8 +7,9 @@ import { defineEventHandler, getRequestURL, sendRedirect } from 'h3';
 // so project websites, docs and old emails still arrive with the legacy app's URL shapes.
 // Program ids are kept by the import, and both sites key mentees and mentors by user id.
 const RE_LEGACY_PROGRAM = /^\/project\/([^/]+)(?:\/.*)?$/;
-// Legacy mentee links can carry the program as a ",{projectId}" suffix.
-const RE_LEGACY_MENTEE = /^\/mentee\/([^/,]+?)(?:(?:,|%2C)[^/]*)?\/?$/i;
+// Legacy mentee links can carry the program as a ",{projectId}" suffix. The id excludes "%" and
+// is bounded, so it cannot overlap the encoded comma and matching stays linear in the path length.
+const RE_LEGACY_MENTEE = /^\/mentee\/([^/,%]{1,256})(?:(?:,|%2C)[^/]*)?\/?$/i;
 const RE_LEGACY_MENTOR = /^\/mentor\/([^/]+)\/?$/;
 // Signed-in flows with no page on the public site; their tokens are legacy-only, so the query is dropped.
 const RE_LEGACY_FLOW =
