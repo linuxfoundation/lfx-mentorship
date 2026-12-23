@@ -3,7 +3,7 @@
 
 *                 @linuxfoundation/lfx-mentorship
 
-# ARCHITECTURE.md is the cross-component contract and is owned by the
-# architecture review team. This overrides the * rule above. The working
-# documents under docs/rewrite/ stay with the mentorship team.
-/ARCHITECTURE.md  @linuxfoundation/lfx-architecture-team
+# docs/architecture.md describes how Mentorship fits into the LFX platform and
+# is owned by the architecture review team. This overrides the * rule above.
+# The other documents under docs/ stay with the mentorship team.
+/docs/architecture.md  @linuxfoundation/lfx-architecture-team
