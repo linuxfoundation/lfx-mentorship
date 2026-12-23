@@ -12,6 +12,8 @@ End-to-end test cases for the new Mentorship platform (the public site plus the 
 
 **Last run:** 2026-10-22, with re-tests of fixes on 2026-10-23 ([section 12](#12-re-tests-2026-10-23)). Driven through Playwright MCP.
 
+The automated subset of these cases (a signed-out PROD smoke test and a DEV journey suite) is in [`frontend/e2e`](../../frontend/e2e/README.md); its test titles carry the case numbers used here.
+
 - **DEV:** full program lifecycle.
 - **PROD:** public site, plus a shorter lifecycle in Self Serve (see [PROD](#9-prod)).
 
@@ -45,7 +47,7 @@ End-to-end test cases for the new Mentorship platform (the public site plus the 
 | `mlehotskyh2` | Mentee 1 (full lifecycle) | Had no mentee profile before the run. |
 | `mlehotskyh3` | Mentor request, non-approver, mentee 2 (declined) | Had no profiles before the run. |
 
-On PROD, `michal` was Program Admin and approver, `mlehotskyh` mentor, and `mlehotsky1` and `mlehotsky2` mentees (accepted then graduated, and declined). Every PROD test account must be in the `mentorship-enabled` LaunchDarkly flag, or Self Serve redirects it to the dashboard.
+On PROD, `michal` was Program Admin and approver, `mlehotskyh` mentor, and `mlehotsky1` and `mlehotsky2` mentees (accepted then graduated, and declined). At the time of the run every PROD test account had to be in the `mentorship-enabled` LaunchDarkly flag, or Self Serve redirected it to the dashboard; that guard was removed on 2026-11-02 ([linuxfoundation/lfx-self-serve#4882](https://github.com/linuxfoundation/lfx-self-serve/pull/4882)).
 
 The test accounts use external inboxes, so the run did not check emails.
 
@@ -191,7 +193,7 @@ Until go-live on 2026-10-27, PROD sent only to `EMAIL_ALLOWED_RECIPIENTS`. A plu
 
 **Public site:** cases 1.1–1.3, 1.6, 1.8 and 7.1 pass. Totals at run time: 1,303 programs, 2 accepting, 1,002 mentors.
 
-**Self Serve:** Mentorship is gated by the `mentorship-enabled` LaunchDarkly flag ([`mentorship-enabled.guard.ts`](https://github.com/linuxfoundation/lfx-self-serve/blob/main/apps/lfx-one/src/app/shared/guards/mentorship-enabled.guard.ts)). Accounts outside the flag are redirected to the dashboard.
+**Self Serve:** at the time of the run Mentorship was gated by the `mentorship-enabled` LaunchDarkly flag, and accounts outside the flag were redirected to the dashboard. The guard was removed on 2026-11-02 ([linuxfoundation/lfx-self-serve#4882](https://github.com/linuxfoundation/lfx-self-serve/pull/4882)).
 
 | # | Case | PROD |
 |---|---|---|
@@ -344,7 +346,7 @@ Test programs were named "E2E Test Program … please ignore".
 |---|---|---|---|---|
 | F1 | Sponsors tab shows "Unable to load sponsors" (503) and Donate opens a Crowdfunding 404 when a program has no Crowdfunding initiative. Every program created in the new system is affected. | DEV, new PROD programs | Medium | [linuxfoundation/lfx-mentorship#355](https://github.com/linuxfoundation/lfx-mentorship/issues/355): fixed in v0.1.11, verified on PROD 2026-10-26 |
 | F2 | Right after a create, the new object is denied until its FGA tuples sync: the logo upload gets 403 (intermittent), and the mentee overview shows "Forbidden" for about 10 s after applying. | DEV, PROD | Medium | [linuxfoundation/lfx-mentorship#354](https://github.com/linuxfoundation/lfx-mentorship/issues/354): logo fixed; apply still affected |
-| F3 | A pending program is readable by UUID on the public site. This is intentional for now: the review email links there. | DEV, PROD | Known | [linuxfoundation/lfx-mentorship#343](https://github.com/linuxfoundation/lfx-mentorship/issues/343) |
+| F3 | A pending program is readable by UUID on the public site. This is intentional for now: the review email links there. | DEV, PROD | Known | [linuxfoundation/lfx-mentorship#343](https://github.com/linuxfoundation/lfx-mentorship/issues/343): closed 2026-11-05, not re-tested |
 | F4 | Become a Mentor form: after withdrawing a picked program and picking it again, no request was sent on Submit. The picker does not reset after a pick. Seen once; re-test with a new account. | DEV | Low | — |
 | F5 | Request Changes on a task carries no feedback, and the mentee sees the task back at To Do with no reason. | DEV | Low | — |
 | F6 | A task the mentor approved still shows "Submitted" to the mentee. | DEV | Low | — |
@@ -357,8 +359,8 @@ Test programs were named "E2E Test Program … please ignore".
 | F15 | A mentee can have more than 3 active applications. Legacy refused a fourth, and the public site still promises the limit. | DEV | Medium | [linuxfoundation/lfx-mentorship#368](https://github.com/linuxfoundation/lfx-mentorship/issues/368): fixed in v0.1.11 (verified on DEV 2026-10-26), not re-tested on PROD |
 | F16 | Legacy email links for approvers, program admins and invited mentors land on the public site after cutover, instead of the Self Serve page where they can act. Filed by Michal; re-test before the 2026-10-27 cutover. | PROD | High (cutover) | [linuxfoundation/lfx-mentorship#367](https://github.com/linuxfoundation/lfx-mentorship/issues/367): fixed in v0.1.11, verified on PROD 2026-10-26 |
 | F14 | A first-time applicant who registers from an Apply link stays on the registration form after the profile is saved, with no message and no move on to the application. | DEV | High (launch) | [linuxfoundation/lfx-self-serve#4232](https://github.com/linuxfoundation/lfx-self-serve/issues/4232): fixed, verified on PROD 2026-10-26 |
-| F17 | Ended terms never close. Legacy closed them automatically once no applications were active. 123 ended PROD terms are still open, so their programs show "In progress", and they count toward the cap of 4 open terms per program. | PROD | Medium | [linuxfoundation/lfx-mentorship#369](https://github.com/linuxfoundation/lfx-mentorship/issues/369) |
-| F18 | Program admins and mentors can't see an accepted mentee's email or phone in Self Serve; legacy had Email and Call links, and the product docs still describe them. Admins can get emails only from the CSV export; mentors not at all. | DEV | Medium | [linuxfoundation/lfx-mentorship#376](https://github.com/linuxfoundation/lfx-mentorship/issues/376) |
+| F17 | Ended terms never close. Legacy closed them automatically once no applications were active. 123 ended PROD terms are still open, so their programs show "In progress", and they count toward the cap of 4 open terms per program. | PROD | Medium | [linuxfoundation/lfx-mentorship#369](https://github.com/linuxfoundation/lfx-mentorship/issues/369): closed 2026-11-03, not re-tested |
+| F18 | Program admins and mentors can't see an accepted mentee's email or phone in Self Serve; legacy had Email and Call links, and the product docs still describe them. Admins can get emails only from the CSV export; mentors not at all. | DEV | Medium | [linuxfoundation/lfx-mentorship#376](https://github.com/linuxfoundation/lfx-mentorship/issues/376): closed 2026-11-02, not re-tested |
 | F19 | An approved mentor can't leave a program, and the admins get no email; legacy allowed it and sent `admin-mentor-removed-project`. | DEV | Medium | [linuxfoundation/lfx-mentorship#377](https://github.com/linuxfoundation/lfx-mentorship/issues/377) |
 | F20 | New permissions can lag by hours when another service floods fga-sync, whose shared consumer handles one message at a time. On 2026-10-27 a new program's logo got 403 for hours and a new application's tasks for minutes. Logo fixed by #392; other new-object flows still exposed. | PROD | High (platform) | [linuxfoundation/lfx-mentorship#394](https://github.com/linuxfoundation/lfx-mentorship/issues/394) |
 | F21 | A graduation can't be undone, so a mistaken graduation is permanent and its program can never be hidden; legacy allowed any status change. | PROD | Medium | [linuxfoundation/lfx-mentorship#395](https://github.com/linuxfoundation/lfx-mentorship/issues/395): fixed in v0.1.14 ([#405](https://github.com/linuxfoundation/lfx-mentorship/pull/405)), not re-tested |
@@ -376,5 +378,5 @@ Test programs were named "E2E Test Program … please ignore".
 
 ## Follow-ups
 
-- After [#343](https://github.com/linuxfoundation/lfx-mentorship/issues/343) ships, re-test 1.11: a pending program should return 404 publicly and show on the Self Serve review page.
+- [#343](https://github.com/linuxfoundation/lfx-mentorship/issues/343) shipped on 2026-11-05; re-test 1.11: a pending program should return 404 publicly and show on the Self Serve review page.
 - Re-test F4 with a new account, and run 3.7, 4.2 and 6.6.
