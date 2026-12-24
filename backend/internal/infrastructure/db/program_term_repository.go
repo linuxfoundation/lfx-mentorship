@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -22,7 +23,13 @@ var programTermTracer = otel.Tracer("program-terms-db")
 
 // ProgramTermRepository implements domain.ProgramTermRepository against PostgreSQL.
 type ProgramTermRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *ProgramTermRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewProgramTermRepository creates a new ProgramTermRepository.
@@ -31,14 +38,14 @@ func NewProgramTermRepository(pool *pgxpool.Pool) *ProgramTermRepository {
 }
 
 const programTermCols = `
-	id, program_id, name, status, active_users,
+	id, program_id, name, status,
 	start_date_time, end_date_time, application_start_date, application_end_date,
 	created_on, updated_on`
 
 func scanProgramTerm(row pgx.Row) (*models.ProgramTerm, error) {
 	var t models.ProgramTerm
 	err := row.Scan(
-		&t.ID, &t.ProgramID, &t.Name, &t.Status, &t.ActiveUsers,
+		&t.ID, &t.ProgramID, &t.Name, &t.Status,
 		&t.StartDateTime, &t.EndDateTime, &t.ApplicationStartDate, &t.ApplicationEndDate,
 		&t.CreatedOn, &t.UpdatedOn,
 	)
@@ -157,7 +164,7 @@ func (r *ProgramTermRepository) ListManagementByProgram(ctx context.Context, pro
 		return nil, nil, err
 	}
 	args = append(args, limit, offset)
-	q := `SELECT pt.id, pt.program_id, pt.name, pt.status, pt.active_users,
+	q := `SELECT pt.id, pt.program_id, pt.name, pt.status,
 		pt.start_date_time, pt.end_date_time, pt.application_start_date, pt.application_end_date,
 		pt.created_on, pt.updated_on,
 		COUNT(a.id) FILTER (WHERE a.role = 'mentee' AND a.status = 'pending'), COUNT(a.id) FILTER (WHERE a.role = 'mentee' AND a.status = 'declined'),
@@ -171,7 +178,7 @@ func (r *ProgramTermRepository) ListManagementByProgram(ctx context.Context, pro
 	result := make([]*models.ProgramTermManagementRow, 0)
 	for rows.Next() {
 		var row models.ProgramTermManagementRow
-		if err := rows.Scan(&row.ID, &row.ProgramID, &row.Name, &row.Status, &row.ActiveUsers, &row.StartDateTime, &row.EndDateTime, &row.ApplicationStartDate, &row.ApplicationEndDate, &row.CreatedOn, &row.UpdatedOn, &row.Pending, &row.Declined, &row.Accepted, &row.Graduated); err != nil {
+		if err := rows.Scan(&row.ID, &row.ProgramID, &row.Name, &row.Status, &row.StartDateTime, &row.EndDateTime, &row.ApplicationStartDate, &row.ApplicationEndDate, &row.CreatedOn, &row.UpdatedOn, &row.Pending, &row.Declined, &row.Accepted, &row.Graduated); err != nil {
 			return nil, nil, err
 		}
 		result = append(result, &row)
@@ -181,6 +188,9 @@ func (r *ProgramTermRepository) ListManagementByProgram(ctx context.Context, pro
 
 // Create inserts a new program term and returns the persisted record.
 func (r *ProgramTermRepository) Create(ctx context.Context, input models.ProgramTermCreateInput) (*models.ProgramTerm, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.Create")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -196,18 +206,21 @@ func (r *ProgramTermRepository) Create(ctx context.Context, input models.Program
 
 	const q = `
 		INSERT INTO program_terms (
-			id, program_id, name, status, active_users,
+			id, program_id, name, status,
 			start_date_time, end_date_time, application_start_date, application_end_date
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 		RETURNING` + programTermCols
 
 	t, err := scanProgramTerm(tx.QueryRow(ctx, q,
-		input.ID, input.ProgramID, input.Name, input.Status, input.ActiveUsers,
+		input.ID, input.ProgramID, input.Name, input.Status,
 		input.StartDateTime, input.EndDateTime, input.ApplicationStartDate, input.ApplicationEndDate,
 	))
 	if err != nil {
 		span.RecordError(err)
 		return nil, fmt.Errorf("create program term: %w", err)
+	}
+	if err := recordTermChange(ctx, tx, r.audit, audit.ActionCreated, nil, t); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit create program term transaction: %w", err)
@@ -217,6 +230,9 @@ func (r *ProgramTermRepository) Create(ctx context.Context, input models.Program
 
 // Update patches program term fields and returns the updated record.
 func (r *ProgramTermRepository) Update(ctx context.Context, id string, input models.ProgramTermUpdateInput) (*models.ProgramTerm, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.Update")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.term_id", id))
@@ -245,20 +261,24 @@ func (r *ProgramTermRepository) Update(ctx context.Context, id string, input mod
 		}
 	}
 
+	before, err := loadTermForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return nil, err
+	}
+
 	const q = `
 		UPDATE program_terms SET
 			name                   = COALESCE($2, name),
 			status                 = COALESCE($3, status),
-			active_users           = COALESCE($4, active_users),
-			start_date_time        = COALESCE($5, start_date_time),
-			end_date_time          = COALESCE($6, end_date_time),
-			application_start_date = COALESCE($7, application_start_date),
-			application_end_date   = COALESCE($8, application_end_date)
+			start_date_time        = COALESCE($4, start_date_time),
+			end_date_time          = COALESCE($5, end_date_time),
+			application_start_date = COALESCE($6, application_start_date),
+			application_end_date   = COALESCE($7, application_end_date)
 		WHERE id = $1
 		RETURNING` + programTermCols
 
 	t, err := scanProgramTerm(tx.QueryRow(ctx, q,
-		id, input.Name, input.Status, input.ActiveUsers,
+		id, input.Name, input.Status,
 		input.StartDateTime, input.EndDateTime, input.ApplicationStartDate, input.ApplicationEndDate,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -268,11 +288,11 @@ func (r *ProgramTermRepository) Update(ctx context.Context, id string, input mod
 		span.RecordError(err)
 		return nil, fmt.Errorf("update program term: %w", err)
 	}
+	if err := recordTermChange(ctx, tx, r.audit, audit.ActionUpdated, before, t); err != nil {
+		return nil, err
+	}
 	if input.Status != nil {
-		if err := syncApplicationsWithTermState(ctx, tx, id, t.Status); err != nil {
-			return nil, err
-		}
-		if err := enqueueProgramIndexByID(ctx, tx, t.ProgramID); err != nil {
+		if err := enqueueProgramIndexByID(ctx, tx, r.audit, t.ProgramID); err != nil {
 			return nil, err
 		}
 	}
@@ -361,6 +381,9 @@ func replaceOpenTerms(ctx context.Context, tx pgx.Tx, programID string, terms []
 
 // Delete removes the program term with the given ID.
 func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.Delete")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -384,6 +407,10 @@ func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: term has %d application(s)", domain.ErrStateLocked, count)
 	}
 
+	before, err := loadTermForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
 	cmd, err := tx.Exec(ctx, `UPDATE program_terms SET status = 'deleted', updated_on = NOW() WHERE id = $1`, id)
 	if err != nil {
 		span.RecordError(err)
@@ -391,6 +418,14 @@ func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
 	}
 	if cmd.RowsAffected() == 0 {
 		return domain.ErrProgramTermNotFound
+	}
+	// A soft delete keeps the row, so it is recorded as an update to status deleted.
+	after, err := loadTermForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
+	if err := recordTermChange(ctx, tx, r.audit, audit.ActionUpdated, before, after); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit delete program term transaction: %w", err)
@@ -401,6 +436,9 @@ func (r *ProgramTermRepository) Delete(ctx context.Context, id string) error {
 // CloseWithBulkDecline declines pending applications, emits their FGA updates,
 // and closes the term in one transaction. It returns the declined applications.
 func (r *ProgramTermRepository) CloseWithBulkDecline(ctx context.Context, id string) (*models.ProgramTerm, []*models.Application, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.CloseWithBulkDecline")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.term_id", id))
@@ -447,8 +485,16 @@ func (r *ProgramTermRepository) CloseWithBulkDecline(ctx context.Context, id str
 		return nil, nil, fmt.Errorf("decline pending applications rows: %w", err)
 	}
 	rows.Close()
+	for _, application := range applications {
+		if err := enqueueApplicationMarker(ctx, tx, application, "update_access"); err != nil {
+			return nil, nil, err
+		}
+		if err := enqueueApplicationIndex(ctx, tx, application, "updated"); err != nil {
+			return nil, nil, err
+		}
+	}
 
-	updated, err := closeTerm(ctx, tx, id)
+	updated, err := closeTerm(ctx, tx, r.audit, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -458,18 +504,20 @@ func (r *ProgramTermRepository) CloseWithBulkDecline(ctx context.Context, id str
 	return updated, applications, nil
 }
 
-// endedTermSQL matches an open term, aliased pt, that ended before $1 and has no pending or accepted
-// mentee application left: the rule of legacy's update-program-terms-active job. Applications are
-// mentee-only (mentors join a program through program_members), and the role filter keeps it so.
+// endedTermSQL matches an open term, aliased pt, that ended before $1, whose application window has
+// closed by $1, and that has no pending or accepted mentee application left: the rule of legacy's
+// update-program-terms-active job. The window check keeps a term whose applications close on its last
+// day open until sqlTermApplicationCutoff, past the term's own end. Applications are mentee-only
+// (mentors join a program through program_members), and the role filter keeps it so.
 // NOTE: status literals must stay in sync with models.ProgramTermStatus and models.ApplicationStatus.
 const endedTermSQL = `
 	pt.status = 'open' AND pt.end_date_time < $1
+	AND (pt.application_end_date IS NULL OR ($1::timestamptz AT TIME ZONE 'UTC') >= ` + sqlTermApplicationCutoff + `)
 	AND NOT EXISTS (
 		SELECT 1 FROM applications a
 		WHERE a.program_term_id = pt.id AND a.role = 'mentee' AND a.status IN ('pending', 'accepted'))`
 
-// ListEndedIDs returns the IDs of the open terms that ended before now and have no pending or
-// accepted mentee application left, oldest end first.
+// ListEndedIDs returns the IDs of the open terms that match endedTermSQL at now, oldest end first.
 func (r *ProgramTermRepository) ListEndedIDs(ctx context.Context, now time.Time) ([]string, error) {
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.ListEndedIDs")
 	defer span.End()
@@ -490,6 +538,9 @@ func (r *ProgramTermRepository) ListEndedIDs(ctx context.Context, now time.Time)
 // CloseEnded closes the term if, once locked, it still matches endedTermSQL at now, returning
 // ErrInvalidStateTransition if it does not. It has no pending application to decline.
 func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now time.Time) (*models.ProgramTerm, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTermTracer.Start(ctx, "db.program_terms.CloseEnded")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.term_id", id))
@@ -516,10 +567,10 @@ func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now t
 		return nil, fmt.Errorf("check ended term: %w", err)
 	}
 	if !ended {
-		return nil, fmt.Errorf("%w: term is no longer open, ended and free of pending or accepted mentee applications", domain.ErrInvalidStateTransition)
+		return nil, fmt.Errorf("%w: term is no longer open, ended, past its application cutoff and free of pending or accepted mentee applications", domain.ErrInvalidStateTransition)
 	}
 
-	updated, err := closeTerm(ctx, tx, id)
+	updated, err := closeTerm(ctx, tx, r.audit, id)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
@@ -530,18 +581,21 @@ func (r *ProgramTermRepository) CloseEnded(ctx context.Context, id string, now t
 	return updated, nil
 }
 
-// closeTerm sets a locked term to closed, carries the status onto its applications and refreshes
-// its program's search document.
-func closeTerm(ctx context.Context, tx pgx.Tx, id string) (*models.ProgramTerm, error) {
+// closeTerm sets a locked term to closed and refreshes its program's search document.
+func closeTerm(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id string) (*models.ProgramTerm, error) {
+	before, err := loadTermForAudit(ctx, tx, capture, id)
+	if err != nil {
+		return nil, err
+	}
 	closed := models.ProgramTermStatusClosed
 	updated, err := scanProgramTerm(tx.QueryRow(ctx, `UPDATE program_terms SET status = $2 WHERE id = $1 RETURNING`+programTermCols, id, closed))
 	if err != nil {
 		return nil, fmt.Errorf("close term: %w", err)
 	}
-	if err := syncApplicationsWithTermState(ctx, tx, id, closed); err != nil {
+	if err := recordTermChange(ctx, tx, capture, audit.ActionUpdated, before, updated); err != nil {
 		return nil, err
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, updated.ProgramID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, capture, updated.ProgramID); err != nil {
 		return nil, err
 	}
 	return updated, nil

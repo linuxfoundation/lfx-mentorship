@@ -54,13 +54,15 @@ var e2e *environment
 
 type environment struct {
 	baseURL string
-	pool    *pgxpool.Pool
-	key     *rsa.PrivateKey
-	nc      *nats.Conn
-	js      jetstream.JetStream
-	fakes   *fakes
-	s3      gofakes3.Backend
-	email   *email.Notifier
+	// cfg is the server configuration, for tests that start a second server with other settings.
+	cfg   *Config
+	pool  *pgxpool.Pool
+	key   *rsa.PrivateKey
+	nc    *nats.Conn
+	js    jetstream.JetStream
+	fakes *fakes
+	s3    gofakes3.Backend
+	email *email.Notifier
 }
 
 func TestMain(m *testing.M) {
@@ -199,7 +201,7 @@ func startEnvironment(ctx context.Context, dsn string) (*environment, func(), er
 	api := httptest.NewServer(srv.router)
 	closers = append(closers, api.Close)
 
-	return &environment{baseURL: api.URL, pool: srv.pool, key: key, nc: nc, js: js, fakes: fk, s3: s3Backend, email: srv.emailNotifier}, cleanup, nil
+	return &environment{baseURL: api.URL, cfg: cfg, pool: srv.pool, key: key, nc: nc, js: js, fakes: fk, s3: s3Backend, email: srv.emailNotifier}, cleanup, nil
 }
 
 // reset empties every table and every fake, so each test starts from a blank platform.
@@ -208,7 +210,7 @@ func reset(t *testing.T) {
 	ctx := context.Background()
 	if _, err := e2e.pool.Exec(ctx, `TRUNCATE users, user_profiles, programs, program_skills, program_funding_stats,
 		program_terms, program_members, applications, tasks, quarantined_tasks, mentorship_approver_team_members,
-		fga_outbox, index_outbox, object_deletions RESTART IDENTITY CASCADE`); err != nil {
+		fga_outbox, index_outbox, object_deletions, audit_outbox, audit_resource_revisions, audit_program_refreshes RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("reset tables: %v", err)
 	}
 	for _, name := range []string{"E2E_FGA", "E2E_INDEX"} {
@@ -281,6 +283,8 @@ func awaitOutboxesDrained(t *testing.T) {
 // actor is a caller of the API. An actor with an empty token is anonymous.
 type actor struct {
 	token string
+	// baseURL, when set, sends the actor's requests to that server instead of the shared one.
+	baseURL string
 	// ID is the local user ID, set once the actor is provisioned.
 	ID    string
 	LFID  string
@@ -400,7 +404,11 @@ func (a *actor) call(t *testing.T, method, path string, body any) *response {
 // send issues a raw request; headers are added after the default ones.
 func (a *actor) send(t *testing.T, method, path string, body io.Reader, contentType string, headers map[string]string) *response {
 	t.Helper()
-	req, err := http.NewRequest(method, e2e.baseURL+apiPrefix+path, body)
+	base := e2e.baseURL
+	if a.baseURL != "" {
+		base = a.baseURL
+	}
+	req, err := http.NewRequest(method, base+apiPrefix+path, body)
 	if err != nil {
 		t.Fatalf("new request: %v", err)
 	}

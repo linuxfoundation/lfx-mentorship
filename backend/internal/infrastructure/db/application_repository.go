@@ -22,7 +22,13 @@ var applicationTracer = otel.Tracer("applications-db")
 
 // ApplicationRepository implements domain.ApplicationRepository against PostgreSQL.
 type ApplicationRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *ApplicationRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewApplicationRepository creates a new ApplicationRepository.
@@ -31,15 +37,13 @@ func NewApplicationRepository(pool *pgxpool.Pool) *ApplicationRepository {
 }
 
 const applicationCols = `
-	id, program_term_id, user_id, role, status, program_term_status,
-	start_date_time, end_date_time, tasks_submitted, admin_notified, attendance_type,
+	id, program_term_id, user_id, role, status, tasks_submitted, attendance_type,
 	evaluation, reviewer_note, created_on, updated_on`
 
 func scanApplication(row pgx.Row) (*models.Application, error) {
 	var a models.Application
 	err := row.Scan(
-		&a.ID, &a.ProgramTermID, &a.UserID, &a.Role, &a.Status, &a.ProgramTermStatus,
-		&a.StartDateTime, &a.EndDateTime, &a.TasksSubmitted, &a.AdminNotified, &a.AttendanceType,
+		&a.ID, &a.ProgramTermID, &a.UserID, &a.Role, &a.Status, &a.TasksSubmitted, &a.AttendanceType,
 		&a.Evaluation, &a.ReviewerNote, &a.CreatedOn, &a.UpdatedOn,
 	)
 	if err != nil {
@@ -204,13 +208,17 @@ func (r *ApplicationRepository) ListByProgram(ctx context.Context, programID str
 		return nil, nil, fmt.Errorf("count program applications: %w", err)
 	}
 	args = append(args, limit, offset)
-	q := `SELECT a.user_id, a.id, ` + sqlUserDisplayName + `, ` + applicantEmail + `, COALESCE(NULLIF(up.logo_url, ''), u.avatar_url), a.status, pt.id, pt.name, pt.status, pt.start_date_time, pt.end_date_time, pt.application_start_date, pt.application_end_date,
+	// other_applications lists the applicant's mentee applications in other programs that a reviewer should weigh:
+	// open or accepted ones, and finished mentorships, graduated or ended without graduating (Dropped out and Removed
+	// also stop the applicant applying again). Declined and withdrawn ones are left out.
+	q := `SELECT a.user_id, a.id, ` + sqlUserDisplayName + `, ` + applicantEmail + `, NULLIF(u.lfid, ''), COALESCE(NULLIF(up.logo_url, ''), u.avatar_url), a.status, pt.id, pt.name, pt.status, pt.start_date_time, pt.end_date_time, pt.application_start_date, pt.application_end_date,
 		(SELECT COUNT(*) FROM tasks t WHERE t.application_id = a.id),
 		(SELECT COUNT(*) FROM tasks t WHERE t.application_id = a.id AND t.status IN ('submitted', 'complete')),
 		a.reviewer_note, a.created_on, a.updated_on,
 		COALESCE((SELECT jsonb_agg(jsonb_build_object('program_id', op.id, 'program_name', op.name, 'status', oa.status))
 			FROM applications oa JOIN program_terms ot ON ot.id = oa.program_term_id JOIN programs op ON op.id = ot.program_id
-			WHERE oa.user_id = a.user_id AND op.id <> pt.program_id AND oa.role = 'mentee' AND oa.status IN ('pending', 'accepted', 'graduated')), '[]'::jsonb)` + from + where + orderBy + fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+			WHERE oa.user_id = a.user_id AND op.id <> pt.program_id AND oa.role = 'mentee'
+			  AND oa.status IN ('pending', 'accepted', 'graduated', 'dropped_out', 'removed', 'admin_withdrawn')), '[]'::jsonb)` + from + where + orderBy + fmt.Sprintf(` LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
 	rows, err := r.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list program applications: %w", err)
@@ -219,7 +227,7 @@ func (r *ApplicationRepository) ListByProgram(ctx context.Context, programID str
 	result := make([]*models.ProgramApplicationRow, 0)
 	for rows.Next() {
 		var row models.ProgramApplicationRow
-		if err := rows.Scan(&row.UserID, &row.ApplicationID, &row.Name, &row.Email, &row.AvatarURL, &row.Status, &row.Term.ID, &row.Term.Name, &row.Term.Status, &row.Term.StartDate, &row.Term.EndDate, &row.Term.ApplicationStartDate, &row.Term.ApplicationEndDate, &row.TasksTotal, &row.TasksSubmitted, &row.Note, &row.CreatedOn, &row.UpdatedOn, &row.OtherApplications); err != nil {
+		if err := rows.Scan(&row.UserID, &row.ApplicationID, &row.Name, &row.Email, &row.LFID, &row.AvatarURL, &row.Status, &row.Term.ID, &row.Term.Name, &row.Term.Status, &row.Term.StartDate, &row.Term.EndDate, &row.Term.ApplicationStartDate, &row.Term.ApplicationEndDate, &row.TasksTotal, &row.TasksSubmitted, &row.Note, &row.CreatedOn, &row.UpdatedOn, &row.OtherApplications); err != nil {
 			return nil, nil, fmt.Errorf("scan program application: %w", err)
 		}
 		result = append(result, &row)
@@ -263,8 +271,7 @@ func (r *ApplicationRepository) ListByUser(ctx context.Context, userID string, f
 	}
 
 	args = append(args, limit, offset)
-	listQ := `SELECT a.id, a.program_term_id, a.user_id, a.role, a.status, a.program_term_status,
-		a.start_date_time, a.end_date_time, a.tasks_submitted, a.admin_notified, a.attendance_type,
+	listQ := `SELECT a.id, a.program_term_id, a.user_id, a.role, a.status, a.tasks_submitted, a.attendance_type,
 		a.evaluation, a.reviewer_note, a.created_on, a.updated_on,
 		p.id, p.name, p.slug, p.logo_url, p.lf_project_name, pt.id, pt.name, pt.status, pt.start_date_time, pt.end_date_time, pt.application_start_date, pt.application_end_date
 		FROM applications a JOIN program_terms pt ON pt.id = a.program_term_id JOIN programs p ON p.id = pt.program_id` + where +
@@ -282,8 +289,7 @@ func (r *ApplicationRepository) ListByUser(ctx context.Context, userID string, f
 		var a models.Application
 		var program models.ApplicationProgram
 		var term models.ApplicationTerm
-		err := rows.Scan(&a.ID, &a.ProgramTermID, &a.UserID, &a.Role, &a.Status, &a.ProgramTermStatus,
-			&a.StartDateTime, &a.EndDateTime, &a.TasksSubmitted, &a.AdminNotified, &a.AttendanceType,
+		err := rows.Scan(&a.ID, &a.ProgramTermID, &a.UserID, &a.Role, &a.Status, &a.TasksSubmitted, &a.AttendanceType,
 			&a.Evaluation, &a.ReviewerNote, &a.CreatedOn, &a.UpdatedOn,
 			&program.ID, &program.Name, &program.Slug, &program.LogoURL, &program.ProjectName,
 			&term.ID, &term.Name, &term.Status, &term.StartDate, &term.EndDate, &term.ApplicationStartDate, &term.ApplicationEndDate)
@@ -328,7 +334,7 @@ func (r *ApplicationRepository) CreateWithTasks(ctx context.Context, programTerm
 		return nil, err
 	}
 
-	a, err := insertApplicationWithTasks(ctx, tx, term, input, tasks)
+	a, err := insertApplicationWithTasks(ctx, tx, r.audit, term, input, tasks)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
@@ -400,7 +406,7 @@ func (r *ApplicationRepository) ReapplyWithTasks(ctx context.Context, oldID, pro
 	}
 	// A concurrent reapply that already created the active application fails this insert on
 	// uq_applications_active, which the handler maps to 409.
-	a, err := insertApplicationWithTasks(ctx, tx, term, input, tasks)
+	a, err := insertApplicationWithTasks(ctx, tx, r.audit, term, input, tasks)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
@@ -413,7 +419,8 @@ func (r *ApplicationRepository) ReapplyWithTasks(ctx context.Context, oldID, pro
 
 // checkCanApply re-checks, under the caller's term lock, what the service checked before the
 // transaction began: the term takes applications now, its program is published, and a mentee
-// applicant holds no accepted or graduated mentee application and is under the pending limit.
+// applicant holds no accepted, graduated, dropped-out or removed mentee application and is under
+// the pending limit.
 func checkCanApply(ctx context.Context, tx pgx.Tx, term *models.ProgramTerm, input models.ApplicationCreateInput) error {
 	if !term.AcceptsApplications(time.Now()) {
 		return fmt.Errorf("%w: applications are not open for this term", domain.ErrIneligible)
@@ -450,37 +457,50 @@ func checkPendingMenteeApplicationLimit(ctx context.Context, tx pgx.Tx, userID s
 	return nil
 }
 
+// reapplyBlockingStatuses are the mentee application statuses that stop the mentee from applying to
+// any other mentorship: they graduated, dropped out, or were removed. A mentee withdrawn by an admin
+// or declined can apply again.
+var reapplyBlockingStatuses = []string{
+	string(models.ApplicationStatusGraduated),
+	string(models.ApplicationStatusDroppedOut),
+	string(models.ApplicationStatusRemoved),
+}
+
 // checkMenteeAvailable refuses while the user holds another mentee application, other than
-// excludeID, that is accepted in a term that has not ended. With refuseGraduated it also refuses
-// once the user has graduated from any mentorship. Legacy jobspring applies both on apply
-// (ProgramApply) and only the first on accept; it counted accepted rows of every term, but the
-// import also maps legacy approved, active and hold rows to accepted, and a stale enrollment in
-// an ended term must not lock a mentee out. It first takes a transaction lock on the user: two
+// excludeID, that is accepted, whether or not its term has ended: the mentee stays blocked until a
+// Program Admin resolves it. With refuseEnded it also refuses once the user has graduated from,
+// dropped out of, or been removed from any mentorship. Legacy jobspring applies both on apply
+// (ProgramApply) and only the first on accept. It first takes a transaction lock on the user: two
 // acceptances of the same mentee in different terms lock different term rows, so only this lock
 // serializes them.
-func checkMenteeAvailable(ctx context.Context, tx pgx.Tx, userID, excludeID string, refuseGraduated bool) error {
+func checkMenteeAvailable(ctx context.Context, tx pgx.Tx, userID, excludeID string, refuseEnded bool) error {
 	if err := lockMentee(ctx, tx, userID); err != nil {
 		return err
 	}
 	var status models.ApplicationStatus
 	err := tx.QueryRow(ctx, `
 		SELECT a.status FROM applications a
-		JOIN program_terms pt ON pt.id = a.program_term_id
 		WHERE a.user_id = $1 AND a.role = $2 AND a.id <> $3
-		  AND ((a.status = $4 AND (pt.end_date_time IS NULL OR pt.end_date_time > NOW()))
-		       OR (a.status = $5 AND $6))
-		ORDER BY a.status = $4 DESC LIMIT 1`,
-		userID, models.ApplicationRoleMentee, excludeID, models.ApplicationStatusAccepted, models.ApplicationStatusGraduated, refuseGraduated).Scan(&status)
+		  AND (a.status = $4 OR (a.status = ANY($5) AND $6))
+		ORDER BY a.status = $4 DESC, a.status = $7 DESC LIMIT 1`,
+		userID, models.ApplicationRoleMentee, excludeID, models.ApplicationStatusAccepted, reapplyBlockingStatuses, refuseEnded,
+		models.ApplicationStatusGraduated).Scan(&status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("check mentee enrollment: %w", err)
 	}
-	if status == models.ApplicationStatusAccepted {
+	switch status {
+	case models.ApplicationStatusAccepted:
 		return fmt.Errorf("%w: the mentee already holds an accepted mentorship", domain.ErrIneligible)
+	case models.ApplicationStatusGraduated:
+		return fmt.Errorf("%w: the mentee has already graduated from a mentorship", domain.ErrIneligible)
+	case models.ApplicationStatusDroppedOut:
+		return fmt.Errorf("%w: the mentee dropped out of an earlier mentorship", domain.ErrIneligible)
+	default:
+		return fmt.Errorf("%w: the mentee was removed from an earlier mentorship", domain.ErrIneligible)
 	}
-	return fmt.Errorf("%w: the mentee has already graduated from a mentorship", domain.ErrIneligible)
 }
 
 // lockMentee takes the per-mentee transaction lock that serializes the enrollment and pending-limit
@@ -530,17 +550,15 @@ func checkApplicationProgramNotHidden(ctx context.Context, tx pgx.Tx, applicatio
 }
 
 // insertApplicationWithTasks inserts a pending application with its prerequisite tasks and queues
-// its access, search, and parent program refreshes, all inside the caller's transaction. The
-// application's term status and start and end dates are copied from the term.
-func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, term *models.ProgramTerm, input models.ApplicationCreateInput, tasks []models.TaskCreateInput) (*models.Application, error) {
+// its access, search, and parent program refreshes, all inside the caller's transaction.
+func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, capture *AuditCapture, term *models.ProgramTerm, input models.ApplicationCreateInput, tasks []models.TaskCreateInput) (*models.Application, error) {
 	const q = `
-		INSERT INTO applications (id, program_term_id, user_id, role, status, program_term_status, start_date_time, end_date_time, attendance_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO applications (id, program_term_id, user_id, role, status, attendance_type)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING ` + applicationCols
 
 	a, err := scanApplication(tx.QueryRow(ctx, q,
-		input.ID, term.ID, input.UserID, input.Role, input.Status, term.Status,
-		term.StartDateTime, term.EndDateTime, input.AttendanceType,
+		input.ID, term.ID, input.UserID, input.Role, input.Status, input.AttendanceType,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create application: %w", err)
@@ -551,7 +569,7 @@ func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, term *models.Pro
 	if err := enqueueApplicationIndex(ctx, tx, a, "created"); err != nil {
 		return nil, err
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, term.ProgramID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, capture, term.ProgramID); err != nil {
 		return nil, err
 	}
 	if err := insertApplicationTasks(ctx, tx, a, tasks); err != nil {
@@ -563,11 +581,11 @@ func insertApplicationWithTasks(ctx context.Context, tx pgx.Tx, term *models.Pro
 func insertApplicationTasks(ctx context.Context, tx pgx.Tx, application *models.Application, tasks []models.TaskCreateInput) error {
 	for _, task := range tasks {
 		created, err := scanTask(tx.QueryRow(ctx, `
-			INSERT INTO tasks (id, application_id, program_term_id, assignee_id, owner_id, name, description, category, status, application_status, program_term_status, custom, submit_file, due_date, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			INSERT INTO tasks (id, application_id, program_term_id, assignee_id, owner_id, name, description, category, status, custom, submit_file, due_date, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 			RETURNING `+taskCols,
 			task.ID, application.ID, task.ProgramTermID, task.AssigneeID, task.OwnerID, task.Name, task.Description,
-			task.Category, task.Status, application.Status, application.ProgramTermStatus, task.Custom, task.SubmitFile, task.DueDate, task.CreatedBy))
+			task.Category, task.Status, task.Custom, task.SubmitFile, task.DueDate, task.CreatedBy))
 		if err != nil {
 			name := ""
 			if task.Name != nil {
@@ -703,19 +721,23 @@ func (r *ApplicationRepository) Update(ctx context.Context, id string, input mod
 
 	const q = `
 		UPDATE applications SET
-			status              = COALESCE($2, status),
-			program_term_status = COALESCE($3, program_term_status),
-			tasks_submitted     = COALESCE($4, tasks_submitted),
-			admin_notified      = COALESCE($5, admin_notified),
-			attendance_type     = COALESCE($6, attendance_type),
-			evaluation          = COALESCE($7, evaluation),
-			reviewer_note       = COALESCE($8, reviewer_note)
+			status          = COALESCE($2, status),
+			tasks_submitted = COALESCE($3, tasks_submitted),
+			attendance_type = COALESCE($4, attendance_type),
+			evaluation      = COALESCE($5, evaluation),
+			reviewer_note   = CASE
+				WHEN $7::text IS NULL THEN COALESCE($6, reviewer_note)
+				WHEN COALESCE(reviewer_note, '') = '' THEN $7
+				ELSE reviewer_note || E'\n\n' || $7
+			END
 		WHERE id = $1
 		RETURNING ` + applicationCols
 
+	// A status-change note entry ($7) is appended to the private note under the row lock, so it
+	// never replaces what is there, even when the note is edited concurrently; reviewer_note ($6)
+	// replaces it, as the note route does.
 	a, err := scanApplication(tx.QueryRow(ctx, q,
-		id, input.Status, input.ProgramTermStatus,
-		input.TasksSubmitted, input.AdminNotified, input.AttendanceType, input.Evaluation, input.ReviewerNote,
+		id, input.Status, input.TasksSubmitted, input.AttendanceType, input.Evaluation, input.ReviewerNote, input.NoteEntry,
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrApplicationNotFound
@@ -724,16 +746,11 @@ func (r *ApplicationRepository) Update(ctx context.Context, id string, input mod
 		span.RecordError(err)
 		return nil, fmt.Errorf("update application: %w", err)
 	}
-	// Added once the row holds its new status, so the tasks are cloned for a pending application;
-	// the sync below then brings every task's copy of the state in line.
+	// Added once the row holds its new status, so the tasks are cloned for a pending application.
 	if input.AddMissingPrerequisites && reopenProgramID != "" && a.Role == models.ApplicationRoleMentee {
 		if err := addMissingPrerequisiteTasks(ctx, tx, a, input.Prerequisites); err != nil {
 			return nil, err
 		}
-	}
-	updatedTasks, err := syncTasksWithApplicationState(ctx, tx, a)
-	if err != nil {
-		return nil, err
 	}
 	if err := enqueueApplicationMarker(ctx, tx, a, "update_access"); err != nil {
 		return nil, err
@@ -741,16 +758,11 @@ func (r *ApplicationRepository) Update(ctx context.Context, id string, input mod
 	if err := enqueueApplicationIndex(ctx, tx, a, "updated"); err != nil {
 		return nil, err
 	}
-	for _, task := range updatedTasks {
-		if err := enqueueTaskIndex(ctx, tx, task, "updated"); err != nil {
-			return nil, fmt.Errorf("enqueue task index for application update: %w", err)
-		}
-	}
 	var programID string
 	if err := tx.QueryRow(ctx, `SELECT program_id FROM program_terms WHERE id = $1`, a.ProgramTermID).Scan(&programID); err != nil {
 		return nil, fmt.Errorf("resolve application program for index refresh: %w", err)
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -783,7 +795,7 @@ func (r *ApplicationRepository) MarkTasksSubmitted(ctx context.Context, id strin
 			WHERE a.id = $1`, id).Scan(&programID); err != nil {
 			return false, fmt.Errorf("resolve application program for index refresh: %w", err)
 		}
-		if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+		if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 			return false, err
 		}
 	}
@@ -827,84 +839,6 @@ func markTasksSubmitted(ctx context.Context, tx pgx.Tx, id string, noneIsDone bo
 		return false, err
 	}
 	return true, nil
-}
-
-func syncTasksWithApplicationState(ctx context.Context, tx pgx.Tx, application *models.Application) ([]*models.Task, error) {
-	rows, err := tx.Query(ctx, `
-		UPDATE tasks
-		SET application_status = $2,
-		    program_term_status = $3,
-		    updated_on = NOW()
-		WHERE application_id = $1
-		RETURNING `+taskCols, application.ID, application.Status, application.ProgramTermStatus)
-	if err != nil {
-		return nil, fmt.Errorf("sync tasks for application update: %w", err)
-	}
-	defer rows.Close()
-
-	updatedTasks := make([]*models.Task, 0)
-	for rows.Next() {
-		task, scanErr := scanTask(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan synced task for application update: %w", scanErr)
-		}
-		updatedTasks = append(updatedTasks, task)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate synced tasks for application update: %w", err)
-	}
-	return updatedTasks, nil
-}
-
-func syncAndEnqueueTasksWithApplicationState(ctx context.Context, tx pgx.Tx, application *models.Application) error {
-	updatedTasks, err := syncTasksWithApplicationState(ctx, tx, application)
-	if err != nil {
-		return err
-	}
-	for _, task := range updatedTasks {
-		if err := enqueueTaskIndex(ctx, tx, task, "updated"); err != nil {
-			return fmt.Errorf("enqueue task index for application update: %w", err)
-		}
-	}
-	return nil
-}
-
-func syncApplicationsWithTermState(ctx context.Context, tx pgx.Tx, termID string, termStatus models.ProgramTermStatus) error {
-	rows, err := tx.Query(ctx, `
-		UPDATE applications
-		SET program_term_status = $2, updated_on = NOW()
-		WHERE program_term_id = $1
-		RETURNING `+applicationCols, termID, termStatus)
-	if err != nil {
-		return fmt.Errorf("sync applications for term update: %w", err)
-	}
-	defer rows.Close()
-
-	applications := make([]*models.Application, 0)
-	for rows.Next() {
-		application, scanErr := scanApplication(rows)
-		if scanErr != nil {
-			return fmt.Errorf("scan application for term update: %w", scanErr)
-		}
-		applications = append(applications, application)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate applications for term update: %w", err)
-	}
-	rows.Close()
-
-	for _, application := range applications {
-		if err := enqueueApplicationMarker(ctx, tx, application, "update_access"); err != nil {
-			return err
-		}
-		if err := enqueueApplicationIndex(ctx, tx, application, "updated"); err != nil {
-			return err
-		}
-		if err := syncAndEnqueueTasksWithApplicationState(ctx, tx, application); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Delete removes an application.
@@ -963,7 +897,7 @@ func (r *ApplicationRepository) Delete(ctx context.Context, id string) error {
 	if err := tx.QueryRow(ctx, `SELECT program_id FROM program_terms WHERE id = $1`, current.ProgramTermID).Scan(&programID); err != nil {
 		return fmt.Errorf("resolve deleted application program for index refresh: %w", err)
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 		return err
 	}
 	for _, taskID := range taskIDs {
@@ -1025,6 +959,7 @@ func enqueueApplicationMarker(ctx context.Context, tx pgx.Tx, application *model
 }
 
 // blockingApplicationStatuses are the mentee application statuses that keep a program from being hidden.
+// The statuses that end a mentorship without graduating are not public, so they do not block it.
 var blockingApplicationStatuses = []string{
 	string(models.ApplicationStatusPending),
 	string(models.ApplicationStatusAccepted),
@@ -1150,9 +1085,6 @@ func (r *ApplicationRepository) BulkDeclineByTerm(ctx context.Context, termID st
 	}
 	rows.Close()
 	for _, application := range applications {
-		if err := syncAndEnqueueTasksWithApplicationState(ctx, tx, application); err != nil {
-			return nil, fmt.Errorf("sync bulk-declined tasks: %w", err)
-		}
 		if err := enqueueApplicationMarker(ctx, tx, application, "update_access"); err != nil {
 			return nil, err
 		}
@@ -1164,7 +1096,7 @@ func (r *ApplicationRepository) BulkDeclineByTerm(ctx context.Context, termID st
 	if err := tx.QueryRow(ctx, `SELECT program_id FROM program_terms WHERE id = $1`, termID).Scan(&programID); err != nil {
 		return nil, fmt.Errorf("resolve bulk-declined program for index refresh: %w", err)
 	}
-	if err := enqueueProgramIndexByID(ctx, tx, programID); err != nil {
+	if err := enqueueProgramIndexByID(ctx, tx, r.audit, programID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1260,4 +1192,85 @@ func (r *ApplicationRepository) ListPrerequisiteRemindersDue(ctx context.Context
 		return nil, fmt.Errorf("prerequisite reminder candidates rows: %w", err)
 	}
 	return candidates, nil
+}
+
+// claimCompletionLetterSendSQL moves the application's sent_on to now only when the last send is at
+// least $2 seconds old, so a send within the cooldown returns no row. Concurrent claims on one
+// application serialise on its primary key and only the first returns a row.
+const claimCompletionLetterSendSQL = `
+	INSERT INTO completion_letter_sends (application_id, sent_on) VALUES ($1, clock_timestamp())
+	ON CONFLICT (application_id) DO UPDATE SET sent_on = EXCLUDED.sent_on
+	WHERE completion_letter_sends.sent_on <= EXCLUDED.sent_on - make_interval(secs => $2)
+	RETURNING true`
+
+// ClaimCompletionLetterSend records a completion letter send for an application now, unless one
+// was recorded within cooldown, and reports whether it did.
+func (r *ApplicationRepository) ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ClaimCompletionLetterSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	var claimed bool
+	err := r.pool.QueryRow(ctx, claimCompletionLetterSendSQL, id, cooldown.Seconds()).Scan(&claimed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		span.RecordError(err)
+		return false, fmt.Errorf("claim completion letter send: %w", err)
+	}
+	return claimed, nil
+}
+
+// ReleaseCompletionLetterSend forgets an application's recorded completion letter send.
+func (r *ApplicationRepository) ReleaseCompletionLetterSend(ctx context.Context, id string) error {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ReleaseCompletionLetterSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	if _, err := r.pool.Exec(ctx, `DELETE FROM completion_letter_sends WHERE application_id = $1`, id); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("release completion letter send: %w", err)
+	}
+	return nil
+}
+
+// claimContactMessageSendSQL moves the application's sent_on to now only when the last contact
+// message is at least $2 seconds old, as claimCompletionLetterSendSQL does for the letter.
+const claimContactMessageSendSQL = `
+	INSERT INTO contact_message_sends (application_id, sent_on) VALUES ($1, clock_timestamp())
+	ON CONFLICT (application_id) DO UPDATE SET sent_on = EXCLUDED.sent_on
+	WHERE contact_message_sends.sent_on <= EXCLUDED.sent_on - make_interval(secs => $2)
+	RETURNING true`
+
+// ClaimContactMessageSend records a mentee's contact message for an application now, unless one
+// was recorded within cooldown, and reports whether it did.
+func (r *ApplicationRepository) ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ClaimContactMessageSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	var claimed bool
+	err := r.pool.QueryRow(ctx, claimContactMessageSendSQL, id, cooldown.Seconds()).Scan(&claimed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		span.RecordError(err)
+		return false, fmt.Errorf("claim contact message send: %w", err)
+	}
+	return claimed, nil
+}
+
+// ReleaseContactMessageSend forgets an application's recorded contact message.
+func (r *ApplicationRepository) ReleaseContactMessageSend(ctx context.Context, id string) error {
+	ctx, span := applicationTracer.Start(ctx, "db.applications.ReleaseContactMessageSend")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.application_id", id))
+
+	if _, err := r.pool.Exec(ctx, `DELETE FROM contact_message_sends WHERE application_id = $1`, id); err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("release contact message send: %w", err)
+	}
+	return nil
 }

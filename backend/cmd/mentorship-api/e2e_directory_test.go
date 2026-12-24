@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -228,59 +227,6 @@ func TestE2EFunding(t *testing.T) {
 			anon.call(t, http.MethodGet, "/programs/"+p.ID+path, nil).expect(http.StatusNotFound)
 		}
 	})
-}
-
-func TestE2EApproverRoster(t *testing.T) {
-	reset(t)
-	manager := signIn(t, "roster-manager", "manage:mentorship:approvers")
-	candidate := signIn(t, "approver-candidate")
-	path := "/admin/approver-team/members"
-
-	candidate.call(t, http.MethodGet, path, nil).expect(http.StatusForbidden)
-	candidate.call(t, http.MethodPost, path, map[string]any{"user_id": manager.ID}).expect(http.StatusForbidden)
-	anonymous().call(t, http.MethodGet, path, nil).expect(http.StatusUnauthorized)
-	// Postgres reads every one of these spellings as the manager's own UUID.
-	selfSpellings := []string{
-		manager.ID,
-		strings.ToUpper(manager.ID),
-		"{" + manager.ID + "}",
-		strings.ReplaceAll(manager.ID, "-", ""),
-	}
-	for _, self := range selfSpellings {
-		manager.call(t, http.MethodPost, path, map[string]any{"user_id": self}).expect(http.StatusForbidden)
-	}
-	manager.call(t, http.MethodPost, path, map[string]any{"user_id": "not-a-uuid"}).expect(http.StatusBadRequest)
-	manager.send(t, http.MethodPost, path, strings.NewReader("{"), "application/json", nil).expect(http.StatusBadRequest)
-
-	var added struct {
-		UserID string `json:"user_id"`
-		LFID   string `json:"lfid"`
-	}
-	manager.mustJSON(t, http.MethodPost, path, map[string]any{"user_id": candidate.ID}, http.StatusCreated, &added)
-	if added.UserID != candidate.ID || added.LFID != "approver-candidate" {
-		t.Fatalf("added: %+v", added)
-	}
-	var list struct {
-		Data []struct {
-			UserID string `json:"user_id"`
-		} `json:"data"`
-	}
-	manager.mustJSON(t, http.MethodGet, path, nil, http.StatusOK, &list)
-	if len(list.Data) != 1 || list.Data[0].UserID != candidate.ID {
-		t.Fatalf("roster: %+v", list)
-	}
-	manager.call(t, http.MethodPost, path, map[string]any{"user_id": "00000000-0000-4000-8000-000000000000"}).expect(http.StatusUnprocessableEntity)
-
-	for _, self := range selfSpellings {
-		manager.call(t, http.MethodDelete, path+"/"+url.PathEscape(self), nil).expect(http.StatusForbidden)
-	}
-	manager.call(t, http.MethodDelete, path+"/not-a-uuid", nil).expect(http.StatusBadRequest)
-	candidate.call(t, http.MethodDelete, path+"/"+candidate.ID, nil).expect(http.StatusForbidden)
-	manager.call(t, http.MethodDelete, path+"/"+candidate.ID, nil).expect(http.StatusNoContent)
-	manager.mustJSON(t, http.MethodGet, path, nil, http.StatusOK, &list)
-	if len(list.Data) != 0 {
-		t.Fatalf("roster after removal: %+v", list)
-	}
 }
 
 func TestE2EMachinePrincipals(t *testing.T) {

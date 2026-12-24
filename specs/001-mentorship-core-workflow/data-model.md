@@ -24,8 +24,8 @@ Authoritative entity reference. Schema source of truth: `backend/db/migrations/0
 | `lfid` | TEXT | nullable | owner LFID |
 | `cii_project_id` | TEXT | nullable | optional |
 | `accept_applications` | BOOLEAN | DEFAULT false | denormalised flag |
+| `accept_mentor_requests` | BOOLEAN | NOT NULL DEFAULT false | "Accept mentor requests" setting (#505); mentors can ask to join only while it is on and an open term has not ended |
 | `terms_and_conditions` | BOOLEAN | DEFAULT false | |
-| `program_term_status` | VARCHAR(20) | nullable | denormalised summary |
 | `task_templates` | JSONB | nullable | prerequisite task template list |
 | `created_on` | TIMESTAMPTZ | DEFAULT NOW() | |
 | `updated_on` | TIMESTAMPTZ | DEFAULT NOW() | trigger-maintained |
@@ -53,7 +53,6 @@ published │ hidden ──archive──► archived
 | `program_id` | UUID | FK → programs | CASCADE delete |
 | `name` | TEXT | NOT NULL | |
 | `status` | VARCHAR(20) | NOT NULL DEFAULT `open` | `open \| closed \| deleted` |
-| `active_users` | INTEGER | DEFAULT 0 | denormalised |
 | `start_date_time` | TIMESTAMPTZ | nullable | program start |
 | `end_date_time` | TIMESTAMPTZ | nullable | program end |
 | `application_start_date` | TIMESTAMPTZ | nullable | application window open |
@@ -89,14 +88,14 @@ open │ closed ──soft-delete──► deleted
 |--------|------|-------------|-------|
 | `id` | UUID | PK | |
 | `program_id` | UUID | FK → programs | CASCADE delete |
-| `user_id` | UUID | FK → users | |
+| `user_id` | UUID | FK → users, nullable | NULL only for a mentor invited by an email no LF account uses yet; such a row is `invited` or `declined` (migration 006) |
 | `member_type` | VARCHAR(20) | NOT NULL | `program_admin \| mentor` |
 | `status` | VARCHAR(20) | nullable | see lifecycle below |
 | `email` | TEXT | nullable | invitation address |
 | `created_on` | TIMESTAMPTZ | DEFAULT NOW() | |
 | `updated_on` | TIMESTAMPTZ | DEFAULT NOW() | |
 
-**Unique**: `(program_id, user_id, member_type)`
+**Unique**: `(program_id, user_id, member_type)`; for rows with no user, `(program_id, lower(email), member_type)`
 
 ### Status Lifecycle
 
@@ -148,12 +147,8 @@ invited │ requested │ approved ──manual-hold──► pending
 | `user_id` | UUID | FK → users | |
 | `role` | VARCHAR(20) | NOT NULL DEFAULT `mentee` | `mentor \| mentee` |
 | `status` | VARCHAR(20) | NOT NULL DEFAULT `pending` | see lifecycle |
-| `program_term_status` | VARCHAR(20) | nullable | denormalised |
-| `start_date_time` | TIMESTAMPTZ | nullable | accepted start |
-| `end_date_time` | TIMESTAMPTZ | nullable | accepted end |
 | `attendance_type` | VARCHAR(20) | nullable | **required on accept**: `full_time \| part_time` |
 | `tasks_submitted` | BOOLEAN | DEFAULT false | set when all prerequisite tasks submitted |
-| `admin_notified` | BOOLEAN | DEFAULT false | notification sent flag |
 | `created_on` | TIMESTAMPTZ | NOT NULL DEFAULT NOW() | orders a reapplication after its withdrawn history |
 | `updated_on` | TIMESTAMPTZ | NOT NULL DEFAULT NOW() | |
 
@@ -172,8 +167,9 @@ today's UTC date is within `[application_start_date, application_end_date]` by U
 calendar day, both days inclusive. A term missing either date takes no applications.
 
 **One mentorship per mentee**: a mentee application is refused, and so is its
-acceptance, while the user holds another mentee application `accepted` in a term that has
-not ended. A mentee application is also refused once the user has a `graduated` one.
+acceptance, while the user holds another mentee application `accepted`, whether or not its
+term has ended: the mentee stays blocked until a Program Admin resolves that application. A
+mentee application is also refused once the user has a `graduated` one.
 
 **Re-apply**: allowed from `withdrawn` (window still open); blocked from `declined`.
 
@@ -195,8 +191,6 @@ not ended. A mentee application is also refused once the user has a `graduated` 
 | `description` | TEXT | nullable | |
 | `category` | VARCHAR(50) | nullable | `prerequisite \| non_prerequisite` |
 | `status` | VARCHAR(30) | NOT NULL DEFAULT `incomplete` | see lifecycle |
-| `application_status` | VARCHAR(20) | nullable | denormalised |
-| `program_term_status` | VARCHAR(20) | nullable | denormalised |
 | `custom` | BOOLEAN | DEFAULT false | |
 | `submit_file` | TEXT | nullable | template flag: `null \| 'required'` (never a file reference) |
 | `file` | TEXT | nullable | private-bucket object key of the submission |

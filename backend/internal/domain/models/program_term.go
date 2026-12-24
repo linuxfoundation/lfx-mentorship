@@ -37,7 +37,6 @@ type ProgramTerm struct {
 	ProgramID            string            `json:"program_id"`
 	Name                 string            `json:"name"`
 	Status               ProgramTermStatus `json:"status"`
-	ActiveUsers          int               `json:"active_users"`
 	StartDateTime        *time.Time        `json:"start_date_time,omitempty"`
 	EndDateTime          *time.Time        `json:"end_date_time,omitempty"`
 	ApplicationStartDate *time.Time        `json:"application_start_date,omitempty"`
@@ -57,21 +56,31 @@ const (
 	ApplicationWindowClosed   ApplicationWindowState = "closed"
 )
 
-// ApplicationWindow places now against the term's application window. As in legacy, the window is
-// compared by UTC calendar day and both days are inclusive: it opens at 00:00 UTC on the start date
-// and closes after 23:59:59 UTC on the end date, whatever time of day the dates were stored with.
+// ApplicationWindow places now against the term's application window. Only the UTC calendar date of
+// each stored date counts, whatever its time of day: the window opens at 00:00 UTC on the start date
+// and closes at deadlineCutoff of the end date.
 func (t *ProgramTerm) ApplicationWindow(now time.Time) ApplicationWindowState {
 	if t.ApplicationStartDate == nil || t.ApplicationEndDate == nil {
 		return ApplicationWindowUnset
 	}
-	today := utcDay(now)
-	if today.Before(utcDay(*t.ApplicationStartDate)) {
+	if utcDay(now).Before(utcDay(*t.ApplicationStartDate)) {
 		return ApplicationWindowUpcoming
 	}
-	if today.After(utcDay(*t.ApplicationEndDate)) {
+	if !now.Before(deadlineCutoff(*t.ApplicationEndDate)) {
 		return ApplicationWindowClosed
 	}
 	return ApplicationWindowOpen
+}
+
+// deadlineCloseOffset is how long after 00:00 UTC on a deadline date the deadline closes: the end of
+// that date in UTC−12, the last timezone on Earth, so the date lasts through its whole day wherever
+// the user is. sqlTermAcceptsApplications in the db package applies the same interval.
+const deadlineCloseOffset = 36 * time.Hour
+
+// deadlineCutoff is the instant a deadline on date's UTC calendar date closes: 12:00 UTC the next
+// day, so a deadline of 17 December stays open through 18 December 11:59:59 UTC.
+func deadlineCutoff(date time.Time) time.Time {
+	return utcDay(date).Add(deadlineCloseOffset)
 }
 
 // utcDay truncates t to midnight UTC of its UTC calendar day.
@@ -119,7 +128,6 @@ type ProgramTermCreateInput struct {
 	ProgramID            string            `json:"program_id"`
 	Name                 string            `json:"name"`
 	Status               ProgramTermStatus `json:"status"`
-	ActiveUsers          int               `json:"active_users"`
 	StartDateTime        *time.Time        `json:"start_date_time,omitempty"`
 	EndDateTime          *time.Time        `json:"end_date_time,omitempty"`
 	ApplicationStartDate *time.Time        `json:"application_start_date,omitempty"`
@@ -141,7 +149,6 @@ type ProgramOpenTermInput struct {
 type ProgramTermUpdateInput struct {
 	Name                 *string            `json:"name,omitempty"`
 	Status               *ProgramTermStatus `json:"status,omitempty"`
-	ActiveUsers          *int               `json:"active_users,omitempty"`
 	StartDateTime        *time.Time         `json:"start_date_time,omitempty"`
 	EndDateTime          *time.Time         `json:"end_date_time,omitempty"`
 	ApplicationStartDate *time.Time         `json:"application_start_date,omitempty"`

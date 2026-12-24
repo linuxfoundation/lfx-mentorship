@@ -45,9 +45,19 @@ func (n *LogNotifier) NotifyMentorInvited(ctx context.Context, programID, userID
 	n.logger.InfoContext(ctx, "notify: mentor invited", "program_id", programID, "user_id", userID)
 }
 
+// NotifyMentorInvitedByEmail logs a mentor invitation sent to an address with no LF account.
+func (n *LogNotifier) NotifyMentorInvitedByEmail(ctx context.Context, programID, _, _, _ string) {
+	n.logger.InfoContext(ctx, "notify: mentor invited by email", "program_id", programID)
+}
+
 // NotifyMentorDeclined logs a mentor-declined event.
 func (n *LogNotifier) NotifyMentorDeclined(ctx context.Context, programID, userID string) {
 	n.logger.InfoContext(ctx, "notify: mentor declined", "program_id", programID, "user_id", userID)
+}
+
+// NotifyMentorApproved logs a mentor-approved event.
+func (n *LogNotifier) NotifyMentorApproved(ctx context.Context, programID, userID string) {
+	n.logger.InfoContext(ctx, "notify: mentor approved", "program_id", programID, "user_id", userID)
 }
 
 // NotifyAdminMentorDeclined logs a mentor-declined-invite event.
@@ -100,6 +110,12 @@ func (n *LogNotifier) NotifyMenteeGraduated(ctx context.Context, applicationID s
 	n.logger.InfoContext(ctx, "notify: mentee graduated", "application_id", applicationID)
 }
 
+// SendMenteeGraduationLetter logs a graduation-letter resend.
+func (n *LogNotifier) SendMenteeGraduationLetter(ctx context.Context, applicationID string) error {
+	n.logger.InfoContext(ctx, "notify: mentee graduation letter sent again", "application_id", applicationID)
+	return nil
+}
+
 // NotifyMenteeTaskAssigned logs a task-assigned event.
 func (n *LogNotifier) NotifyMenteeTaskAssigned(ctx context.Context, taskID string) {
 	n.logger.InfoContext(ctx, "notify: mentee task assigned", "task_id", taskID)
@@ -114,4 +130,16 @@ func (n *LogNotifier) NotifyMenteeTaskChangesRequested(ctx context.Context, task
 // NotifyMenteePrerequisiteReminder logs a prerequisite-reminder event.
 func (n *LogNotifier) NotifyMenteePrerequisiteReminder(ctx context.Context, applicationID string) {
 	n.logger.InfoContext(ctx, "notify: mentee prerequisite reminder", "application_id", applicationID)
+}
+
+// SendMenteeContactMessage logs a mentee's contact message; the message is user content and stays
+// out of the log.
+func (n *LogNotifier) SendMenteeContactMessage(ctx context.Context, message models.MenteeContactMessage) (int, error) {
+	recipients := len(message.Mentors)
+	if message.ProgramAdmin {
+		recipients++
+	}
+	n.logger.InfoContext(ctx, "notify: mentee contact message", "application_id", message.ApplicationID,
+		"mentor_count", len(message.Mentors), "program_admin", message.ProgramAdmin)
+	return recipients, nil
 }

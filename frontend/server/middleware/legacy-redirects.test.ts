@@ -112,8 +112,24 @@ describe('legacy-redirects middleware', () => {
     '/project/',
     `/mentor/${ID}/extra`,
     `/mentee/${ID}/extra`,
+    `/mentee/,${PROJECT}`,
+    `/mentee/%2C${PROJECT}`,
   ])('leaves %s alone', (path) => {
     handler(request(path));
+    expect(mockSendRedirect).not.toHaveBeenCalled();
+  });
+
+  it('leaves a mentee path with an over-long id alone', () => {
+    handler(request(`/mentee/${'a'.repeat(257)}`));
+    expect(mockSendRedirect).not.toHaveBeenCalled();
+  });
+
+  // Far longer than a real request path, so quadratic matching would take most of a second.
+  it('matches a long run of encoded commas in a mentee path in linear time', () => {
+    const start = performance.now();
+    handler(request(`/mentee/${'%2C'.repeat(20_000)}/extra`));
+    handler(request(`/mentee/${ID}${'%2C'.repeat(20_000)}/extra`));
+    expect(performance.now() - start).toBeLessThan(200);
     expect(mockSendRedirect).not.toHaveBeenCalled();
   });
 

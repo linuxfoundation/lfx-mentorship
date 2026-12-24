@@ -27,6 +27,7 @@ type programService interface {
 	GetEnrollmentTemplate(ctx context.Context, programID string) (*models.ProgramEnrollmentTemplate, error)
 	GetManagementSummary(ctx context.Context, programID string) (*models.ProgramManagementSummary, error)
 	GetHeaderProjection(ctx context.Context, programID string) (*models.ProgramHeaderProjection, error)
+	GetSubmitter(ctx context.Context, programID string) (*models.ProgramSubmitter, error)
 	NameAvailable(ctx context.Context, name, excludeProgramID string) (bool, error)
 	ListCatalog(ctx context.Context, filter models.ProgramFilter) ([]*models.ProgramCatalogItem, *models.PaginationMeta, error)
 	GetCatalog(ctx context.Context, id string) (*models.ProgramCatalogItem, error)
@@ -85,6 +86,8 @@ type enrollmentRequest struct {
 	Terms            []enrollmentTermRequest `json:"terms"`
 	Prerequisites    json.RawMessage         `json:"prerequisites,omitempty"`
 	TermsAccepted    bool                    `json:"termsAccepted"`
+	// AcceptMentorRequests is the "Accept mentor requests" setting; omitted means off.
+	AcceptMentorRequests bool `json:"acceptMentorRequests"`
 }
 
 type enrollmentTermRequest struct {
@@ -210,6 +213,8 @@ func (h *ProgramHandler) List(w http.ResponseWriter, r *http.Request) {
 		Offset: offset,
 		Status: string(models.ProgramStatusPublished),
 		Search: r.URL.Query().Get("search"),
+		// mentor_requests_open=true keeps the programs a mentor can ask to join now.
+		MentorRequestsOpen: r.URL.Query().Get("mentor_requests_open") == "true",
 	})
 	if err != nil {
 		Error(w, err)
@@ -370,6 +375,26 @@ func (h *ProgramHandler) GetManagementSummary(w http.ResponseWriter, r *http.Req
 	JSON(w, http.StatusOK, summary)
 }
 
+// GetSubmitter handles GET /v1/programs/{id}/submitter.
+func (h *ProgramHandler) GetSubmitter(w http.ResponseWriter, r *http.Request) {
+	if auth.PrincipalFromContext(r.Context()) == nil {
+		Error(w, domain.ErrUnauthorized)
+		return
+	}
+	// The route takes the program UUID only; anything else would reach Postgres as an invalid uuid.
+	id := chi.URLParam(r, "id")
+	if uuid.Validate(id) != nil {
+		Error(w, domain.ErrProgramNotFound)
+		return
+	}
+	submitter, err := h.svc.GetSubmitter(r.Context(), id)
+	if err != nil {
+		Error(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, submitter)
+}
+
 func (h *ProgramHandler) GetHeaderProjection(w http.ResponseWriter, r *http.Request) {
 	program, ok := resolveVisibleProgram(w, r, h.svc)
 	if !ok {
@@ -498,20 +523,21 @@ func (h *ProgramHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	enrollment := models.ProgramEnrollmentInput{
 		Program: models.ProgramCreateInput{
-			ProjectUID:         &request.ProjectID,
-			ProjectSlug:        request.ProjectSlug,
-			ProjectName:        request.ProjectName,
-			ProjectLogoURL:     request.ProjectLogoURL,
-			Name:               request.Name,
-			Slug:               enrollmentSlug(request.Name),
-			Description:        request.Description,
-			RepoLink:           request.RepositoryURL,
-			WebsiteURL:         request.WebsiteURL,
-			CodeOfConduct:      request.CodeOfConductURL,
-			Industry:           request.Industry,
-			CIIProjectID:       request.CIIProjectID,
-			TermsAndConditions: request.TermsAccepted,
-			LFID:               &principal.Username,
+			ProjectUID:           &request.ProjectID,
+			ProjectSlug:          request.ProjectSlug,
+			ProjectName:          request.ProjectName,
+			ProjectLogoURL:       request.ProjectLogoURL,
+			Name:                 request.Name,
+			Slug:                 enrollmentSlug(request.Name),
+			Description:          request.Description,
+			RepoLink:             request.RepositoryURL,
+			WebsiteURL:           request.WebsiteURL,
+			CodeOfConduct:        request.CodeOfConductURL,
+			Industry:             request.Industry,
+			CIIProjectID:         request.CIIProjectID,
+			TermsAndConditions:   request.TermsAccepted,
+			AcceptMentorRequests: request.AcceptMentorRequests,
+			LFID:                 &principal.Username,
 		},
 		Terms:         terms,
 		Skills:        request.Skills,

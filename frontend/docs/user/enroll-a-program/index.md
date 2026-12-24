@@ -2,7 +2,7 @@
 title: Enroll a Program
 description: How a Program Admin enrolls a Linux Foundation project's mentorship program, and what each step of the form asks for.
 tags: [program-admin, enroll, program, review, prerequisites]
-last_updated: 2026-10-26
+last_updated: 2026-12-16
 display_order: 5
 intercom_collection: LFX Mentorship
 ---
@@ -24,7 +24,7 @@ Enrollment is a three-step form in the LFX Admin area. Gather these before you s
 | Step                   | What it asks for                                                                                                                                                                                                                                                          |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **1. Program Details** | Program name, program description, Code of Conduct URL, the Linux Foundation project, repository and website URLs, program logo, technologies, CII (Core Infrastructure Initiative) Best Practices project ID. You can import details from a program you have run before. |
-| **2. Program Setup**   | Required and desirable skills, custom term dates, non-technical interest areas, program terms. Mentors are invited later, once the program is approved.                                                                                                                   |
+| **2. Program Setup**   | Required and desirable skills, custom term dates, non-technical interest areas, program terms, and **Accept mentor requests**. Mentors are invited later, once the program is approved.                                                                                   |
 | **3. Prerequisites**   | What candidates must complete to qualify: resume, participation permission, terms and conditions, cover letter topics, coding challenge, school enrollment verification, and any custom prerequisites. Plus the platform terms.                                           |
 
 ## Steps
@@ -36,8 +36,11 @@ Enrollment is a three-step form in the LFX Admin area. Gather these before you s
 
 ## After you submit
 
-1. The LFX Mentorship team reviews your enrollment. It can take up to 5 business days, but most reviews are completed within 24 hours. A program that is not approved is **rejected**.
+1. The LFX Mentorship team reviews your enrollment. It checks that the project is 100% open source, is adopted across its community, and fits the Linux Foundation's support of open source initiatives. A review can take up to 5 business days, but most are completed within 24 hours. A program that is not approved is **rejected**.
 2. Once approved, invite mentors from the **Mentors** tab.
+
+   To let mentors ask to join as well, turn on **Accept mentor requests**, in the form or on the program page. It is off by default. Mentors can ask to join only while it is on and the program has a term that has not ended, so requests stop after the last term ends and start again when you add the next term. Invitations work either way.
+
 3. The program opens for applications, and applicants appear in your workspace.
 
 ## Why offer a program

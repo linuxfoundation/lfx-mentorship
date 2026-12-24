@@ -17,7 +17,8 @@ from the gateway RuleSet/OpenFGA model.
 The gateway-authorized API uses canonical resource paths:
 
 - Self-service user and profile mutations use `/me` and `/me/profiles`.
-- User application reads use `/me/applications`.
+- User application reads use `/me/applications`; a graduate emails their completion letter again with `/me/applications/{id}/completion-letter`.
+- An accepted or graduated mentee lists who they may message with `GET /applications/{id}/contacts` and messages them with `POST /applications/{id}/contacts/message`.
 - Mentor self-service program requests use `/me/program-memberships`.
 - Program admins list their programs with `/me/programs`.
 - Project admins list a project's programs with `/projects/{project_uid}/programs`, and a foundation's with `include_subprojects=true`.
@@ -37,26 +38,11 @@ the gateway contract. Program slugs must first be resolved through
 
 ### Authorization roster management
 
-These cluster-local platform-management routes retain backend scope checks as
-defense in depth:
-
-- `GET/POST /admin/approver-team/members` requires
-  `manage:mentorship:approvers`.
-- `DELETE /admin/approver-team/members/{userID}` requires the same scope.
-
-Global approver changes are persisted with their FGA membership marker
-transactionally. The outbox relay publishes precise membership additions and
-removals directly to the platform FGA stream.
-
-These routes are intentionally absent from the Heimdall RuleSet until platform
-owners approve an edge relation for LF-staff roster administration. A backend
-scope is not an edge authorization decision and Heimdall does not synthesize
-these scopes unless a rule explicitly configures them.
-
-Until then the roster is managed from inside the cluster with
-`/app/approver-admin`, shipped in the backend image. It writes through the same
-repository as the routes above, so each change lands with its FGA marker in one
-transaction.
+The approver roster has no HTTP API. It is managed only from inside the cluster
+with `/app/approver-admin`, shipped in the backend image. Each change is
+persisted with its FGA membership marker in one transaction, and the outbox
+relay publishes precise membership additions and removals directly to the
+platform FGA stream.
 
 - **Declared in Helm values (normal path).** Set `approverTeam.enabled: true`
   and list the LFIDs in `approverTeam.members` in the environment's values file
@@ -388,7 +374,7 @@ List all applications submitted by a user across all programs.
 
 | Parameter | Values | Description |
 |---|---|---|
-| `status` | `pending\|accepted\|declined\|withdrawn\|graduated` | Filter by status |
+| `status` | `pending\|accepted\|declined\|withdrawn\|graduated\|dropped_out\|removed\|admin_withdrawn` | Filter by status |
 | `role` | `mentor\|mentee` | Filter by role |
 | `limit` / `offset` | — | Pagination |
 
@@ -418,7 +404,6 @@ User profiles represent a participant's mentorship identity. `profile_type = men
   "logo_url":            "https://...",
   "introduction":        "I am a software engineer...",
   "terms_and_conditions": true,
-  "number_of_projects":  0,
   "address": {
     "country": "US",
     "city": "San Francisco",
@@ -559,10 +544,10 @@ Programs are the top-level entity for a mentorship offering.
   "cii_project_id":      "12345",
   "accept_applications": true,
   "terms_and_conditions": true,
-  "program_term_status": "open",
   "discover_sort_rank":  1,
+  "accept_mentor_requests": true,
+  "mentor_requests_open": true,
   "amount_raised":       50000.00,
-  "mentee_needs":        { ... },
   "task_templates": [
     {
       "name": "Contribution PR",
@@ -575,6 +560,14 @@ Programs are the top-level entity for a mentorship offering.
   "updated_on": "2026-01-01T00:00:00Z"
 }
 ```
+
+`accept_mentor_requests` is the Program Admin's "Accept mentor requests" setting,
+`false` by default. `mentor_requests_open` is derived on read: `true` while the
+program is `published`, the setting is on, and the program has an `open` term
+whose `end_date_time` is in the future. It is the rule
+[`POST /v1/me/program-memberships`](#post-v1meprogram-memberships-) applies, so
+requests close by themselves after the last term ends and open again when a new
+term is added.
 
 **Status lifecycle**: `pending → published | rejected`;
 `published ↔ hidden`; `published | hidden → archived`. See [§15](#15-domain-state-machines).
@@ -664,6 +657,7 @@ Always returns `published` programs.
 | Parameter | Values | Description |
 |---|---|---|
 | `search` | string | Case-insensitive match on program name |
+| `mentor_requests_open` | `true` | Only programs a mentor can ask to join now (`mentor_requests_open` is `true`); any other value is ignored |
 | `limit` / `offset` | — | Pagination |
 
 **Response** `200`
@@ -752,7 +746,7 @@ Same catalog shape as `GET /v1/programs/catalog` for a single program (UUID or s
 
 #### `GET /v1/programs/{id}/mentees` 🔓
 
-Public list of accepted and graduated mentees for a program (UUID or slug). Hidden programs follow the same FR-009 404 rule as `GET /v1/programs/{id}`. Pending, declined, and withdrawn applications are omitted.
+Public list of accepted and graduated mentees for a program (UUID or slug). Hidden programs follow the same FR-009 404 rule as `GET /v1/programs/{id}`. Pending, declined, and withdrawn applications are omitted, as are mentorships that ended without graduating (`dropped_out`, `removed`, `admin_withdrawn`).
 
 **Response** `200`
 ```json
@@ -779,7 +773,7 @@ Public list of accepted and graduated mentees for a program (UUID or slug). Hidd
 
 #### `GET /v1/mentees` 🔓
 
-Paginated public directory of mentees on **published** programs. Includes `accepted` and `graduated` applications only. Pending, declined, and withdrawn applications are omitted, as are mentees with no enrollment. The list is one row per mentee.
+Paginated public directory of mentees on **published** programs. Includes `accepted` and `graduated` applications only. Pending, declined, and withdrawn applications are omitted, as are mentorships that ended without graduating (`dropped_out`, `removed`, `admin_withdrawn`) and mentees with no enrollment. The list is one row per mentee.
 
 The response `status` is the stored application status — `accepted` or `graduated`. Note the asymmetry with the `status` **query parameter** below, which accepts `active` as a filter alias selecting `accepted` rows; `active` is never returned in a response body.
 
@@ -1042,6 +1036,20 @@ Fetch a program by UUID or slug.
 
 ---
 
+#### `GET /v1/programs/{id}/submitter` 🔒
+
+The user who submitted the program (`programs.lfid`), with their name, email and avatar from `users`. The gateway requires program `auditor`, which the program's Program Admins and the approver team hold, so a reviewer can contact the submitter. Users granted `auditor` on the program directly and the project's auditors (project `auditor`, `global_writer` and `global_auditor`) also hold it, so they can read the email too. Mentors do not. `{id}` must be the program UUID. The public program reads never carry the email.
+
+`name` falls back to the given and family names when `users.name` is blank. A submitter with no `users` row returns `lfid` alone; `name`, `email` and `avatar_url` are left out when they have no value.
+
+**Response** `200`
+```json
+{ "lfid": "janedoe", "name": "Jane Doe", "email": "jane.doe@example.org", "avatar_url": "https://…" }
+```
+**Errors** `401`, `403`, `404` (program not found, or the program has no submitter LFID)
+
+---
+
 #### `GET /v1/programs/resolve/{id}` 🔓
 
 Resolve a program UUID or slug to the canonical program UUID.
@@ -1071,9 +1079,9 @@ The backend reads the project's slug, name, and logo from Project Service by `pr
   "projectLogoUrl":   "https://...",                          // optional; http(s)
   "name":             "CNCF Mentorship 2026",                 // required; must be unique
   "description":      "...",                                  // at most 18,000 characters
-  "repositoryUrl":    "https://github.com/cncf/mentorship",
-  "websiteUrl":       "https://...",
-  "codeOfConductUrl": "https://...",
+  "repositoryUrl":    "https://github.com/cncf/mentorship",   // absolute http(s) URL
+  "websiteUrl":       "https://...",                          // optional; absolute http(s) URL
+  "codeOfConductUrl": "https://...",                          // optional; absolute http(s) URL
   "industry":         "Cloud Native",                         // optional
   "ciiProjectId":     "12345",
   "skills":           ["Go"],                                 // required; at least one
@@ -1084,12 +1092,13 @@ The backend reads the project's slug, name, and logo from Project Service by `pr
   "prerequisites": [
     { "name": "Contribution PR", "description": "...", "required": true, "requireFile": false, "dueDate": null }
   ],
-  "termsAccepted":    true                                    // required; must be true
+  "termsAccepted":    true,                                   // required; must be true
+  "acceptMentorRequests": false                               // optional; "Accept mentor requests", default false
 }
 ```
 
 **Response** `201` → `<Program>`  
-**Errors** `400` (including a `projectId` with no Project Service project, or two required prerequisites with the same name ignoring case), `409` (duplicate name or slug), `503` (Project Service unavailable)
+**Errors** `400` (including a `projectId` with no Project Service project, two required prerequisites with the same name ignoring case, or a link that is not an absolute `http(s)` URL, such as `github.com/org/repo` without `https://`; the message names the field, for example `repositoryUrl must be an absolute http(s) URL`), `409` (duplicate name or slug), `503` (Project Service unavailable)
 
 ---
 
@@ -1108,6 +1117,7 @@ Update program fields. Status cannot be changed here: a body with `status` retur
   "repo_link":   "https://...",
   "lfid":        "alice", // the program's creator: set while empty; once set, the same LFID in any case is kept and another is a 400
   "skills":      ["Go", "Kubernetes"],
+  "accept_mentor_requests": true, // the "Accept mentor requests" setting
   "terms": [
     {
       "id":                     "b3c1...",
@@ -1182,7 +1192,9 @@ applications keep their tasks.
 **Response** `200` → `<Program>`  
 **Errors** `400` (including an `id` that is not an open term of the program, a
 `project_uid` with no Project Service project, two `task_templates` with the same name
-ignoring case, or an `lfid` other than the one already set), `404`, `409` (removing an
+ignoring case, an `lfid` other than the one already set, or a `repo_link`, `website_url`
+or `code_of_conduct` that is not blank and not an absolute `http(s)` URL; the message
+names the field), `404`, `409` (removing an
 open term that has applications, or `task_templates` changed by another save after this
 request read them), `503` (Project Service unavailable)
 
@@ -1364,7 +1376,6 @@ A term is a time-bounded run of a program. Programs may have at most **4 open te
   "program_id":            "uuid",
   "name":                  "Spring 2026",
   "status":                "open",
-  "active_users":          3,
   "start_date_time":       "2026-03-01T00:00:00Z",
   "end_date_time":         "2026-06-30T23:59:59Z",
   "application_start_date": "2026-01-15T00:00:00Z",
@@ -1535,9 +1546,11 @@ or `withdrawn` members.
 
 #### `POST /v1/programs/{id}/members` 🔒
 
-Add a member to a program.
+Add a member to a program. The caller must be an active Program Admin of the
+program (`403` otherwise). The server sets the new row's status, so a `status`
+in the body is a `400`: a mentor is always invited and accepts for themselves.
 
-**Invitation flow** (`member_type = "mentor"`, no status supplied):
+**Invitation flow** (`member_type = "mentor"`):
 - Record is created with `status = "invited"`.
 - A signed invite token is generated and dispatched via `NotifyMentorInvited`.
 - If the user already has a mentor row on the program that is `invited`,
@@ -1545,11 +1558,23 @@ Add a member to a program.
   email is sent again; no new row is created. This is how an invite is resent,
   and how a declined or revoked mentor is invited again.
 
-**Self-request flow** (`member_type = "mentor"`, `status = "requested"` explicitly supplied):
-- Record is created with `status = "requested"`.
-- No invite email is sent: `NotifyMentorInvited` fires only for `invited` rows.
-  Mentors requesting for themselves should use
-  `POST /v1/me/program-memberships`.
+**Email invitation flow** (`member_type = "mentor"`, only `email` set, no LF account uses it):
+- Record is created with `status = "invited"`, the trimmed `email` and **no
+  `user_id`** (`""` in responses). The email goes to that address through
+  `NotifyMentorInvitedByEmail` (`mentor_invited_no_account`): create an LF
+  account with this address, create a mentor profile, then answer the invitation.
+- Its token names the member row instead of a user (see
+  [Mentor Invite Tokens](#11-mentor-invite-tokens)); accepting it after signing
+  up sets `user_id` to the caller.
+- Inviting the same address again (compared without case) resends the email and
+  reopens a `declined` invitation; no new row is created.
+- Once the address belongs to an LF account, inviting it invites that account as
+  above and deletes the program's email invitation for the address.
+- Such a row is only ever `invited` or `declined` (a database check enforces it),
+  so it has no OpenFGA relation and is not indexed.
+
+A mentor asking to join a program does so through
+`POST /v1/me/program-memberships`, not this route.
 
 **Program Admin flow** (`member_type = "program_admin"`):
 - Record is created with `status = "approved"`.
@@ -1559,14 +1584,14 @@ Add a member to a program.
 {
   "lfid":        "alice",      // or "user_id": "uuid", or only "email"; surrounding whitespace is trimmed
   "member_type": "mentor",     // required; "program_admin" | "mentor"
-  "status":      "requested",  // optional; if omitted, defaults per member_type above
   "email":       "mentor@example.com"
 }
 ```
 
 Anyone with an LF account can be invited, whether or not they have used
-Mentorship. An `email` is resolved to its LF account through auth-service,
-matching the account's primary or linked emails. An `lfid` must match the LF
+Mentorship, and a mentor can also be invited by an email no LF account uses yet
+(above). An `email` is resolved to its LF account through auth-service,
+matching the account's primary or linked verified emails. An `lfid` must match the LF
 username exactly, including case. A person who already has a Mentorship user is
 invited as that user and the invite email goes to their stored email, without
 calling auth-service; only a user with no stored email, or a blank one, gets the account's
@@ -1575,7 +1600,7 @@ auth-service (LFID, name, avatar and primary email), the invite email goes to
 that primary email, and their first sign-in updates that same row.
 
 **Response** `201` → `<ProgramMember>` (the existing row when a mentor is invited again)  
-**Errors** `400`, `404` (program not found), `409` (the user already has a row of this `member_type` on the program that cannot be invited again: any program admin row, or a mentor row that is `approved`, `requested` or `pending`), `422` (no LF account has that `lfid` or `email`, or another Mentorship user already holds the account's primary email), `503` (auth-service is unreachable when it is needed)
+**Errors** `400` (including a `status` in the body), `403` (the caller is not an active Program Admin of the program), `404` (program not found), `409` (the user already has a row of this `member_type` on the program that cannot be invited again: any program admin row, or a mentor row that is `approved`, `requested` or `pending`), `422` (no LF account has that `lfid`, or that `email` for a `program_admin`, or another Mentorship user already holds the account's primary email), `503` (auth-service is unreachable when it is needed)
 
 ---
 
@@ -1610,13 +1635,22 @@ Update a member's status or email.
 }
 ```
 
-When this endpoint moves a mentor's request to `declined` (`requested → declined`), `NotifyMentorDeclined` is triggered. Revoking an invite (`invited → declined`) sends no email.
+When this endpoint moves a mentor's request to `approved` (`requested → approved`), `NotifyMentorApproved` is triggered. When it moves a mentor's request to `declined` (`requested → declined`), `NotifyMentorDeclined` is triggered. Revoking an invite (`invited → declined`) sends no email.
 
 A mentor's request belongs to the mentor: only they can create it or withdraw
 it, through the [mentor self-service](#mentor-self-service) routes. A program
 admin approves a request (`approved`), declines it (`declined`), or deletes it.
 This endpoint therefore refuses `requested`/`pending` → `withdrawn` and
 `withdrawn` → `requested` with `409`.
+
+An invitation belongs to its invitee: only they accept it, through the accept
+routes. A program admin can only revoke it (`invited → declined`), so any other
+status for an `invited` row is `409`.
+
+An email invitation (a mentor row with no `user_id`) is revoked the same way.
+Its `email` cannot be changed either (`409`), alone or with `status`: the signed
+link was sent to that address and accept checks ownership of it. To invite
+another address, revoke the invitation and invite the new one.
 
 **Response** `200` → `<ProgramMember>`  
 **Errors** `400`, `403`, `404`, `409` (transition not allowed)
@@ -1674,8 +1708,8 @@ terms:
 
 The rows for a published program are checked in order, and the first match
 wins. A program with one term taking applications and another already running
-is `accepting`. The application window is compared by UTC calendar day, with
-both days included, as it is for applying. The term window compares
+is `accepting`. The application window opens at 00:00 UTC on its start date and
+closes at 12:00 UTC the day after its end date, as it does for applying. The term window compares
 `start_date_time` and `end_date_time` with the current time.
 
 #### `GET /v1/me/programs` 🔒
@@ -1842,6 +1876,9 @@ Lists the caller's program memberships in any status, newest first.
 Requests to mentor a program. Creates a `mentor` row for the caller with
 `status = "requested"`. If the caller already has a `withdrawn` mentor row for
 the program, that row is reset to `requested` instead. No invite email is sent.
+Both are refused unless the program's `mentor_requests_open` is `true`. Invitations
+by a Program Admin, and approving or declining a request already waiting, do not
+depend on it.
 
 **Request body**
 ```json
@@ -1858,6 +1895,7 @@ the program, that row is reset to `requested` instead. No invite email is sent.
 | `401` | No signed-in user |
 | `404` | The program does not exist, or is not visible to every signed-in user (`rejected`, `archived`, `hidden`) |
 | `409` | The caller already has a mentor row in `invited`, `requested`, `pending`, `approved`, or `declined`, or the row changed concurrently |
+| `422` | The program is not accepting mentor requests: `accept_mentor_requests` is off, or it has no term that has not ended. Message: `eligibility criteria not met: this program is not accepting mentor requests` |
 
 ---
 
@@ -1913,11 +1951,25 @@ from `invited` to `declined`, and emails the program's active Program Admins
 
 ## 11. Mentor Invite Tokens
 
-These endpoints are called by the LFX Self Serve page that the invite email links to (`/mentorship/mentor/invites?token=…`). Both need the signed token **and** the invited user's JWT: the token says which program and user it was issued for, and the caller must be that user.
+These endpoints are called by the LFX Self Serve page that the invite email links to (`/mentorship/mentor/invites?token=…`). Each needs the signed token **and** the invitee's JWT. A user token says which program and user it was issued for, and the caller must be that user. An email invitation's token names its member row instead, and the invited address must be a verified email of the caller's LF account: auth-service's `email_to_username` must resolve it to the caller's LFID (compared without case).
 
 ### Token Format
 
-`base64url(JSON {program_id, user_id}) + "." + base64url(HMAC-SHA256 signature)`. The signing secret is set via the `MENTOR_INVITE_SECRET` environment variable. Tokens do not expire and are not stored: one works until its member row leaves `invited`, and a row invited again makes the same link work again. Only the invited user, signed in, can use it. Rotating the secret invalidates every outstanding link. Links issued while tokens carried an `exp` claim still verify; the claim is ignored.
+`base64url(JSON {program_id, user_id}) + "." + base64url(HMAC-SHA256 signature)`, or `{program_id, member_id}` for an email invitation; exactly one of `user_id` and `member_id` is set. The signing secret is set via the `MENTOR_INVITE_SECRET` environment variable. Tokens do not expire and are not stored: one works until its member row leaves `invited`, and a row invited again makes the same link work again. Only the invited user, signed in, can use it. Rotating the secret invalidates every outstanding link. Links issued while tokens carried an `exp` claim still verify; the claim is ignored.
+
+---
+
+#### `GET /v1/mentor-invites/{token}` 🪙
+
+Names the program an open invitation is for, so the invite page can show it before the invitee answers. It makes the same token, caller and open-invitation checks as accept and changes nothing. The program is named whatever its status.
+
+**Response** `200`
+
+```json
+{ "program_id": "uuid", "program_name": "string" }
+```
+
+**Errors** `400` (invalid token, or no pending invite — including one already answered), `401` (no JWT), `403` (the token belongs to another user, or the invited address is not a verified email of the caller's LF account), `503` (auth-service is unreachable for an email invitation)
 
 ---
 
@@ -1927,8 +1979,15 @@ Accept a mentor invitation. No request body.
 
 **Effect**: Sets the matching `program_members` record's `status` from `invited` to `approved`, and emails the program's active Program Admins (`NotifyAdminMentorAccepted`).
 
+For an email invitation the program must still be published. The invitation row
+gets the caller's `user_id` and is approved. If the caller already has a mentor
+row on the program that is not `approved` (`invited`, `requested`, `pending`,
+`declined` or `withdrawn`), that row is approved instead and the invitation row
+is deleted. This covers an invitee who asked to join the program while creating
+their mentor profile.
+
 **Response** `200` → `<ProgramMember>`  
-**Errors** `400` (invalid token, or no pending invite — including one already answered), `401` (no JWT), `403` (the token belongs to another user), `409` (the row changed concurrently)
+**Errors** `400` (invalid token, or no pending invite — including one already answered), `401` (no JWT), `403` (the token belongs to another user, or the invited address is not a verified email of the caller's LF account), `409` (the row changed concurrently; for an email invitation, also the program is no longer published or the caller is already an `approved` mentor on it), `503` (auth-service is unreachable for an email invitation)
 
 ---
 
@@ -1936,7 +1995,7 @@ Accept a mentor invitation. No request body.
 
 Decline a mentor invitation. No request body.
 
-**Effect**: Sets `status` from `invited` to `declined`, and emails the program's active Program Admins (`NotifyAdminMentorDeclined`).
+**Effect**: Sets `status` from `invited` to `declined`, and emails the program's active Program Admins (`NotifyAdminMentorDeclined`). An email invitation is declined only by the owner of the invited address, as for accept; its row keeps no `user_id`.
 
 **Response** `204`  
 **Errors** as for accept
@@ -1956,12 +2015,8 @@ An application represents a mentee's (or mentor's) request to join a specific pr
   "user_id":           "uuid",
   "role":              "mentee",
   "status":            "pending",
-  "program_term_status": "open",
-  "start_date_time":   "2026-03-01T00:00:00Z",
-  "end_date_time":     "2026-06-30T23:59:59Z",
   "attendance_type":   null,
   "tasks_submitted":   false,
-  "admin_notified":    false,
   "created_on":        "2026-01-15T00:00:00Z",
   "updated_on":        "2026-01-15T00:00:00Z"
 }
@@ -1969,15 +2024,20 @@ An application represents a mentee's (or mentor's) request to join a specific pr
 
 **`role` values**: `mentee`, `mentor`. New applications are always `mentee`; `mentor` rows exist only as applications imported from legacy.
 
-**`status` lifecycle**: `pending → accepted → graduated | declined | withdrawn`
+**`status` lifecycle**: `pending → accepted | declined | withdrawn`, then `accepted → graduated | dropped_out | removed | admin_withdrawn | declined`. See [Application Status](#application-status) for every move.
 
 | Status | Set by | Meaning |
 |---|---|---|
 | `pending` | System (on create) | Awaiting program_admin review |
 | `accepted` | Program Admin | Mentee selected and enrolled for the term; `attendance_type` required |
 | `graduated` | Program Admin | Mentee completed the program |
-| `declined` | Program Admin / bulk-decline | Not selected |
-| `withdrawn` | Mentee (self) / Program Admin (assisted) | Exited; a Program Admin cannot withdraw a `declined` or `graduated` application |
+| `dropped_out` | Program Admin | Mentorship ended without graduating: the mentee left or stopped responding. The mentee cannot apply again |
+| `removed` | Program Admin | Mentorship ended without graduating: the program asked the mentee to stop due to poor performance. The mentee cannot apply again |
+| `admin_withdrawn` | Program Admin | "Withdrawn by admin": mentorship ended without graduating for a reason outside the mentee's control. The mentee can apply again |
+| `declined` | Program Admin / bulk-decline | Not selected, or accepted by mistake |
+| `withdrawn` | Mentee (self) / Program Admin (assisted) | A pending application exited; a Program Admin withdraws only a `pending` application |
+
+`dropped_out`, `removed` and `admin_withdrawn` are not public: those mentees are left out of the program page and the mentee directory.
 
 **`attendance_type` values**: `full_time`, `part_time` — **required** when `status = "accepted"`
 
@@ -2026,12 +2086,12 @@ Submit an application to a term.
 **Guards enforced**:
 1. Only mentees apply: `role` is optional, defaults to `mentee`, and any other value is a `400`. Mentors request to join through `POST /v1/programs/{id}/members`.
 2. Term must have `status = "open"`.
-3. Today must fall within the application window: both `application_start_date` and `application_end_date` set, compared by UTC calendar day with both days inclusive. A term missing either date takes no applications.
+3. Today must fall within the application window: both `application_start_date` and `application_end_date` set, opens at 00:00 UTC on the start date and closes at 12:00 UTC the day after the end date (the end of the end date in UTC−12), whatever time of day either date was stored with. A term missing either date takes no applications.
 4. The caller must have a mentee profile, created only after confirming the eligibility criteria.
 5. No existing non-withdrawn application for this user+term (reapplication from `declined` is permanently blocked; reapplication from `withdrawn` is allowed while the window is open).
 6. Fewer than 3 withdrawn applications for this user+term — once a user has withdrawn 3, no further application to the term is accepted.
 7. The program must be `published`.
-8. The caller holds no other mentee application `accepted` in a term that has not ended, and none `graduated` in any term.
+8. The caller holds no other mentee application `accepted`, `graduated`, `dropped_out` or `removed`, in any term, ended or not (`422`, with a message naming which). `admin_withdrawn` and `declined` do not block.
 
 **After creation**: The program's `task_templates` JSONB array is cloned as individual `prerequisite` tasks linked to the new application. While the application is pending, later template edits reach those tasks too; see [`PATCH /v1/programs/{id}`](#patch-v1programsid-).
 
@@ -2048,8 +2108,7 @@ term, but at most one that is not withdrawn.
 ```
 
 The applicant is always the caller. `attendance_type` is ignored; a Program
-Admin sets it on acceptance. The application's `start_date_time` and
-`end_date_time` are copied from the term.
+Admin sets it on acceptance.
 
 **Response** `201` → `<Application>`  
 **Errors** `400` (role other than `mentee`), `401`, `409` (duplicate / blocked reapplication), `422` (window closed or unset, term not open, no mentee profile, program not published, reapplication limit reached, already holds an accepted mentorship or has graduated)
@@ -2062,6 +2121,122 @@ Admin sets it on acceptance. The application's `start_date_time` and
 
 **Response** `204`  
 **Errors** `401`, `403`, `404`
+
+---
+
+#### `POST /v1/me/applications/{id}/completion-letter` 🔒
+
+Emails the caller their graduation letter again (template `mentee_graduated`),
+for their own `graduated` mentee application. The letter is built again from
+current data, as at graduation: today's date, the program name and description,
+the term by month and year, and the program's approved mentors. It links the
+mentee's public page (`/mentees/{user_id}` on the public site) only when the
+program is `published` and the term is not `deleted`.
+
+Program and term status are not checked, so a graduate of a `hidden` program or
+a `closed` or `deleted` term gets the letter too. The application does not
+change, and nothing else is sent. The call returns once the email service has
+taken the letter; the copy for the staff copy inbox goes in the background.
+
+The letter is sent at most once every 10 minutes per application, across all
+replicas. A send that fails does not count, so the caller can retry at once.
+
+**Response** `204`
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `401` | No signed-in user |
+| `404` | No mentee application with this ID belongs to the caller. Applications owned by other users return `404`, not `403`, so IDs cannot be probed. |
+| `409` | The application is not `graduated` |
+| `429` | The letter was already sent for this application in the last 10 minutes |
+| `503` | The email service did not take the letter |
+
+---
+
+#### `GET /v1/applications/{id}/contacts` 🔒
+
+Lists who the caller may message about their own `accepted` or `graduated`
+mentee application: the program's `approved` mentors with an LF account, by
+name (or LF username when unnamed), and whether the program has an `approved`
+Program Admin. It never returns an email address, and never the admin's name.
+
+Heimdall checks `mentee` on `mentorship_application:{id}`; the service also
+requires the application to be the caller's own.
+
+**Response** `200`
+```json
+{
+  "mentors": [{ "member_id": "6f1c…", "name": "Ada Lovelace" }],
+  "has_program_admin": true
+}
+```
+
+`mentors` is `[]` when the program has none.
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `401` | No signed-in user |
+| `403` | The caller is not the application's mentee (Heimdall) |
+| `404` | No mentee application with this ID belongs to the caller |
+| `409` | The application is not `accepted` or `graduated` |
+
+---
+
+#### `POST /v1/applications/{id}/contacts/message` 🔒
+
+Emails the caller's message to the chosen mentors and, when asked, every
+`approved` Program Admin of the program (template `mentee_contact_message`), for
+the caller's own `accepted` or `graduated` mentee application. Nothing is
+stored.
+
+Each recipient gets one email with the message, the mentee's name and email
+address, the program, the term, the application status, and everyone else the
+message went to, as "Name (Mentor)" or "Name (Program Admin)". The email cannot
+be replied to —
+lfx-v2-email-service allows Reply-To only on `linuxfoundation.org` addresses —
+so it tells the recipient to email the mentee and links a `mailto:`. A
+recipient with no email address is skipped; one address gets one email.
+
+The call resolves the recipients and builds the emails, then returns; the
+emails and their copies for the staff copy inbox go in the background, paced by
+the shared `EMAIL_SEND_RATE` like every other notification, and a send failure is
+only logged. Each send logs the sender, the application and the recipient count,
+never the message.
+
+One message is accepted per application every 2 minutes, across all replicas
+(table `contact_message_sends`). A request refused before sending (`400`, `404`,
+`409`) or a send that fails (`503`) does not count, so the caller can retry at
+once.
+
+A database failure while reading the application, the members or the recipients
+is a `500`, as on every other route.
+
+**Request body**
+```json
+{
+  "mentor_member_ids": ["6f1c…"],   // approved mentors of the program, from GET …/contacts; at most 50
+  "program_admin": true,
+  "message": "Plain text, 1 to 2,000 characters after trimming"
+}
+```
+
+**Response** `204`
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `400` | Blank or over-long message, no recipient, more than 50 mentors, a member ID that is not an approved mentor of the program, or `program_admin` when the program has no approved Program Admin |
+| `401` | No signed-in user |
+| `403` | The caller is not the application's mentee (Heimdall) |
+| `404` | No mentee application with this ID belongs to the caller |
+| `409` | The application is not `accepted` or `graduated` |
+| `429` | A message was already sent for this application in the last 2 minutes |
+| `503` | No recipient has an email address, so nobody could be emailed |
 
 ---
 
@@ -2128,8 +2303,6 @@ Tasks represent units of work assigned to a mentee. They are either:
   "description":         "Open a PR in the project repo fixing a good-first-issue",
   "category":            "prerequisite",
   "status":              "incomplete",
-  "application_status":  "pending",
-  "program_term_status": "open",
   "custom":              false,
   "submit_file":         null,
   "file":                "/mentorship/v1/tasks/{id}/file-download",
@@ -2262,9 +2435,8 @@ while it requires a file and has none: setting `status: "submitted"`, or turning
 file. Moving the task to another status in the same request is allowed.
 
 `file` is rejected with `400`: the submission is written by
-`POST /v1/tasks/{id}/file-upload`. `application_status` and `program_term_status`
-are rejected with `400`: they are set through `PATCH /v1/tasks/{id}/review`. So is
-`reason`: a reason for sending a task back goes with a review.
+`POST /v1/tasks/{id}/file-upload`. So is `reason`: a reason for sending a task back
+goes with a review, through `PATCH /v1/tasks/{id}/review`.
 
 **Side effect**: when a new `status` or `category` leaves every `prerequisite` task
 on the application `submitted` or `complete`, the system:
@@ -2303,12 +2475,10 @@ Any other transition returns `409`. `file` is rejected with `400`. The
 
 A reviewer's decision on a submitted task.
 
-**Request body** (at least one of `status`, `application_status`, `program_term_status`)
+**Request body** (`status` is required)
 ```json
 {
   "status":              "complete" | "incomplete",
-  "application_status":  "accepted",
-  "program_term_status": "open",
   "reason":              "Please add tests and resubmit."
 }
 ```
@@ -2318,7 +2488,7 @@ A reviewer's decision on a submitted task.
 It is emailed to the mentee and not stored.
 
 The caller must be an active `mentor` or `program_admin` of the task's program, and
-not its assignee, for every field.
+not its assignee.
 
 | Transition | Required actor |
 |---|---|
@@ -2436,9 +2606,9 @@ deleted
 ### Application Status
 
 ```
-pending ──► accepted ──► graduated
-  │            │   ▲          │
-  │            │   └──────────┘ (undo, mentee only)
+pending ──► accepted ──► graduated | dropped_out | removed | admin_withdrawn
+  │            │   ▲                         │
+  │            │   └─────────────────────────┘ (undo, mentee only)
   │            └──► declined
   │
   └──► declined ──► pending
@@ -2454,10 +2624,18 @@ pending ──► accepted ──► graduated
 | `pending` | `declined` | Program Admin | |
 | `pending` | `withdrawn` | **Applicant only** | Self-withdrawal |
 | `accepted` | `graduated` | Program Admin | Manual; never automatic |
-| `accepted` | `declined` | Program Admin | |
+| `accepted` | `dropped_out` | Program Admin | End without graduating: the mentee left or stopped responding. `note` required. No email |
+| `accepted` | `removed` | Program Admin | End without graduating: poor performance. `note` required. No email |
+| `accepted` | `admin_withdrawn` | Program Admin | End without graduating: a reason outside the mentee's control. `note` required. Sends the withdrawn email |
+| `accepted` | `declined` | Program Admin | The mentee was accepted by mistake. `note` required. Sends the decline email |
 | `declined` | `pending` | Program Admin | Re-open a declined application; no email. See **Re-opening** below |
 | `withdrawn` | `pending` | Program Admin | Re-open a withdrawn application; no email. See **Re-opening** below. `409` while the applicant holds another active (not withdrawn) application in the term, even at the pending limit |
 | `graduated` | `accepted` | Program Admin | Undo a mentee's graduation; no email. Keeps the stored `attendance_type`, even an empty one imported from legacy; one sent with the request is ignored. `422` if the mentee holds another accepted mentorship or the term is no longer open |
+| `dropped_out`, `removed`, `admin_withdrawn` | `accepted` | Program Admin | Undo ending the mentorship, with the same rules as undoing a graduation |
+
+An accepted mentee cannot be moved to `withdrawn`, by the status route or by `withdraw-for-mentee` (`409`): `admin_withdrawn` takes its place.
+
+**Status note.** `PATCH /v1/applications/{id}/status` takes an optional `note`, which is **required** (`400` when missing or blank) when an `accepted` application moves to `dropped_out`, `removed`, `admin_withdrawn` or `declined`. The note is appended to the application's private note (`GET /v1/applications/{id}/note`) as `[YYYY-MM-DD] <Status> by <admin name>: <note>`, separated from earlier text by a blank line; it never replaces what is there. Program mentors can read the private note, so it should not hold health or family details.
 
 **Mentor applications.** Applications are for mentees; mentors join and leave a program through its members (`/v1/programs/{id}/members`). A mentor application imported from legacy keeps its status: a status change, self-withdrawal or `withdraw-for-mentee` on one is `409`. It also takes no part in the term and program checks: bulk decline and closing a term decline only pending mentee applications, and only mentee applications keep a term from closing or a program from being hidden.
 
@@ -2646,6 +2824,11 @@ Body: { "status": "accepted", "attendance_type": "full_time" }
 PATCH /v1/applications/{id}/status
 Body: { "status": "declined" }
 
+# End an accepted mentee's mentorship without graduating them
+# (status: dropped_out | removed | admin_withdrawn | declined; note required)
+PATCH /v1/applications/{id}/status
+Body: { "status": "dropped_out", "note": "Stopped responding after week 3." }
+
 # Bulk decline all pending
 POST /v1/program-terms/{termId}/applications/bulk-decline
 ```
@@ -2664,6 +2847,7 @@ https://app.lfx.dev/mentorship/mentor/invites?token=<signed-token>
 
 The Self Serve invite page calls, as the signed-in mentor:
 ```
+GET  /v1/mentor-invites/{token}
 POST /v1/mentor-invites/{token}/accept
 POST /v1/mentor-invites/{token}/decline
 ```

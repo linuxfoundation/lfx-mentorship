@@ -54,9 +54,18 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
-          {{- with .Values.env }}
           env:
+            {{- include "lfx-v2-mentorship-service.auditEnv" (dict "root" . "dispatch" true) | nindent 12 }}
+            {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.audit.tokenSecretName }}
+          # The relay rereads the token at each delivery, so a refreshed Secret is picked up without
+          # a restart. No subPath: kubelet only updates whole-volume mounts.
+          volumeMounts:
+            - name: audit-token
+              mountPath: /var/run/audit
+              readOnly: true
           {{- end }}
           envFrom:
             - configMapRef:
@@ -69,6 +78,15 @@ spec:
             {{- toYaml .Values.readinessProbe | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+      {{- if .Values.audit.tokenSecretName }}
+      volumes:
+        - name: audit-token
+          secret:
+            secretName: {{ .Values.audit.tokenSecretName }}
+            items:
+              - key: {{ .Values.audit.tokenSecretKey }}
+                path: authorization
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

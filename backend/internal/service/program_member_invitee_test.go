@@ -92,7 +92,18 @@ func newDirectory() *stubDirectory {
 func newInviteSvc(users *stubInviteeUsers, dir domain.AccountDirectory, memberRepo *stubMemberRepo, n *stubNotifier) *service.ProgramMemberService {
 	users.ids = map[string]string{"mentor-lfid": "mentor-1", "legacy+user": "legacy-1"}
 	users.emails = map[string]string{"mentor-lfid": "mentor@example.org", "legacy+user": "legacy@example.org"}
-	return service.NewProgramMemberService(memberRepo, publishedProgRepo(), users, dir, n, "test-secret")
+	return service.NewProgramMemberService(asActingAdmin(memberRepo), publishedProgRepo(), users, dir, n, "test-secret")
+}
+
+// asActingAdmin makes every caller an active Program Admin of the program, unless
+// the test stubs that lookup itself.
+func asActingAdmin(memberRepo *stubMemberRepo) *stubMemberRepo {
+	if memberRepo.findActiveAdmin == nil {
+		memberRepo.findActiveAdmin = func(_ context.Context, programID, userID string) (*models.ProgramMember, error) {
+			return &models.ProgramMember{ProgramID: programID, UserID: userID, MemberType: models.MemberTypeProgramAdmin, Status: memberStatus(models.ProgramMemberStatusApproved)}, nil
+		}
+	}
+	return memberRepo
 }
 
 func capturingMemberRepo(captured *models.ProgramMemberCreateInput) *stubMemberRepo {
@@ -112,7 +123,7 @@ func TestProgramMemberService_Create_CreatesUserForNewLFAccount(t *testing.T) {
 		var captured models.ProgramMemberCreateInput
 		users := &stubInviteeUsers{}
 		n := &stubNotifier{}
-		_, err := newInviteSvc(users, newDirectory(), capturingMemberRepo(&captured), n).Create(context.Background(), "prog-1", input)
+		_, err := createAsAdmin(newInviteSvc(users, newDirectory(), capturingMemberRepo(&captured), n), input)
 		if err != nil {
 			t.Fatalf("%s: Create: %v", name, err)
 		}
@@ -136,6 +147,7 @@ func TestProgramMemberService_Create_ExistingUserKeepsStoredEmail(t *testing.T) 
 		wantCalls int32
 	}{
 		"by lfid, auth-service down": {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
+		"by lfid in another case":    {input: models.ProgramMemberCreateInput{LFID: "Mentor-LFID"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
 		"by email, address changed":  {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, dir: &stubDirectory{usernames: map[string]string{"mentor@example.org": "mentor-lfid"}, emails: map[string]string{"mentor-lfid": "new@example.org"}}, wantCalls: 1},
 		"legacy lfid":                {input: models.ProgramMemberCreateInput{LFID: "legacy+user"}, dir: &stubDirectory{err: domain.ErrUpstreamUnavailable}},
 		"no directory":               {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, dir: &stubDirectory{}, noDir: true},
@@ -147,7 +159,7 @@ func TestProgramMemberService_Create_ExistingUserKeepsStoredEmail(t *testing.T) 
 		if tc.noDir {
 			d = nil
 		}
-		_, err := newInviteSvc(users, d, capturingMemberRepo(&captured), &stubNotifier{}).Create(context.Background(), "prog-1", tc.input)
+		_, err := createAsAdmin(newInviteSvc(users, d, capturingMemberRepo(&captured), &stubNotifier{}), tc.input)
 		if err != nil || captured.UserID == "" || users.upserted != nil || tc.dir.calls.Load() != tc.wantCalls {
 			t.Errorf("%s: err = %v, user_id = %q, upserted = %v, calls = %d; want the local user, no write and %d auth-service calls",
 				name, err, captured.UserID, users.upserted, tc.dir.calls.Load(), tc.wantCalls)
@@ -160,23 +172,52 @@ func TestProgramMemberService_Create_ExistingUserWithoutEmailGetsPrimaryEmail(t 
 		input  models.ProgramMemberCreateInput
 		stored map[string]string
 	}{
-		"missing, by lfid":  {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{}},
-		"missing, by email": {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{}},
-		"blank, by lfid":    {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{"mentor-lfid": "  "}},
-		"blank, by email":   {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{"mentor-lfid": ""}},
+		"missing, by lfid": {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{}},
+		// auth-service is asked for, and the upsert keeps, the stored spelling.
+		"missing, by lfid in another case": {input: models.ProgramMemberCreateInput{LFID: "MENTOR-LFID"}, stored: map[string]string{}},
+		"missing, by email":                {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{}},
+		"blank, by lfid":                   {input: models.ProgramMemberCreateInput{LFID: "mentor-lfid"}, stored: map[string]string{"mentor-lfid": "  "}},
+		"blank, by email":                  {input: models.ProgramMemberCreateInput{Email: ptr("mentor@example.org")}, stored: map[string]string{"mentor-lfid": ""}},
 	} {
 		tc.input.MemberType = models.MemberTypeMentor
 		var captured models.ProgramMemberCreateInput
 		users := &stubInviteeUsers{}
 		svc := newInviteSvc(users, newDirectory(), capturingMemberRepo(&captured), &stubNotifier{})
 		users.emails = tc.stored
-		_, err := svc.Create(context.Background(), "prog-1", tc.input)
+		_, err := createAsAdmin(svc, tc.input)
 		if err != nil || captured.UserID != "mentor-1" {
 			t.Errorf("%s: err = %v, user_id = %q; want existing mentor-1", name, err, captured.UserID)
 			continue
 		}
 		if users.upserted == nil || *users.upserted.LFID != "mentor-lfid" || *users.upserted.Email != "mentor@example.org" || users.upserted.Name != nil {
 			t.Errorf("%s: upserted = %+v; want only the primary email stored", name, users.upserted)
+		}
+	}
+}
+
+// A legacy row may store a spelling the LF account does not have: auth-service, which matches
+// case-sensitively, misses the stored spelling and is asked again for the requested one. The
+// stored spelling is kept.
+func TestProgramMemberService_Create_ExistingUserStoredInAnotherCase(t *testing.T) {
+	for name, input := range map[string]models.ProgramMemberCreateInput{
+		"by lfid":  {LFID: "Mentor-LFID"},
+		"by email": {Email: ptr("mentor@example.org")},
+	} {
+		input.MemberType = models.MemberTypeMentor
+		var captured models.ProgramMemberCreateInput
+		users := &stubInviteeUsers{}
+		dir := &stubDirectory{
+			usernames: map[string]string{"mentor@example.org": "Mentor-LFID"},
+			emails:    map[string]string{"Mentor-LFID": "mentor@example.org"},
+		}
+		svc := newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{})
+		users.emails = map[string]string{}
+		if _, err := createAsAdmin(svc, input); err != nil || captured.UserID != "mentor-1" {
+			t.Errorf("%s: err = %v, user_id = %q; want existing mentor-1", name, err, captured.UserID)
+			continue
+		}
+		if users.upserted == nil || *users.upserted.LFID != "mentor-lfid" || users.upserted.Email == nil || *users.upserted.Email != "mentor@example.org" {
+			t.Errorf("%s: upserted = %+v; want the stored spelling with the account's primary email", name, users.upserted)
 		}
 	}
 }
@@ -199,7 +240,7 @@ func TestProgramMemberService_Create_ExistingUserWithoutEmailLookupErrors(t *tes
 		users := &stubInviteeUsers{upsertErr: tc.upsertErr}
 		svc := newInviteSvc(users, tc.dir, memberRepo, &stubNotifier{})
 		users.emails = map[string]string{}
-		_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{LFID: "mentor-lfid", MemberType: models.MemberTypeMentor})
+		_, err := createAsAdmin(svc, models.ProgramMemberCreateInput{LFID: "mentor-lfid", MemberType: models.MemberTypeMentor})
 		if !errors.Is(err, tc.want) || created {
 			t.Errorf("%s: err = %v, created = %v; want %v and no member", name, err, created, tc.want)
 		}
@@ -213,7 +254,7 @@ func TestProgramMemberService_Create_PrimaryEmailHeldByAnotherUser(t *testing.T)
 		return &models.ProgramMember{}, nil
 	}}
 	users := &stubInviteeUsers{upsertErr: domain.ErrEmailInUse}
-	_, err := newInviteSvc(users, newDirectory(), memberRepo, &stubNotifier{}).Create(context.Background(), "prog-1",
+	_, err := createAsAdmin(newInviteSvc(users, newDirectory(), memberRepo, &stubNotifier{}),
 		models.ProgramMemberCreateInput{LFID: "ada", MemberType: models.MemberTypeMentor})
 	if !errors.Is(err, domain.ErrIneligible) || created {
 		t.Errorf("err = %v, created = %v; want ErrIneligible and no member", err, created)
@@ -228,7 +269,6 @@ func TestProgramMemberService_Create_InviteeErrors(t *testing.T) {
 		noDir     bool
 		want      error
 	}{
-		"unknown email":            {input: models.ProgramMemberCreateInput{Email: ptr("nobody@example.org")}, directory: newDirectory(), want: domain.ErrIneligible},
 		"unknown lfid":             {input: models.ProgramMemberCreateInput{LFID: "nobody"}, directory: newDirectory(), want: domain.ErrIneligible},
 		"lfid in another casing":   {input: models.ProgramMemberCreateInput{LFID: "Ada"}, directory: newDirectory(), want: domain.ErrIneligible},
 		"invalid email":            {input: models.ProgramMemberCreateInput{Email: ptr("not an email")}, directory: newDirectory(), want: domain.ErrInvalidInput},
@@ -254,7 +294,7 @@ func TestProgramMemberService_Create_InviteeErrors(t *testing.T) {
 			dir = tc.directory
 		}
 		users := &stubInviteeUsers{}
-		_, err := newInviteSvc(users, dir, memberRepo, &stubNotifier{}).Create(context.Background(), "prog-1", tc.input)
+		_, err := createAsAdmin(newInviteSvc(users, dir, memberRepo, &stubNotifier{}), tc.input)
 		if !errors.Is(err, tc.want) || created || users.upserted != nil {
 			t.Errorf("%s: err = %v, created = %v, upserted = %v; want %v and no writes", name, err, created, users.upserted != nil, tc.want)
 		}

@@ -1,0 +1,10 @@
+{{- /* Copyright The Linux Foundation and each contributor to LFX. */ -}}
+{{- /* SPDX-License-Identifier: MIT */ -}}
+{{template "header" .}}{{template "greeting" (printf "Hi %s," .RecipientName)}}{{.MenteeName}}, a mentee in the {{.ProgramName}} mentorship program, sent you a message.
+
+{{template "detail" (detail "Mentee" .MenteeName)}}{{template "detail" (detail "Mentee Email" .MenteeEmail)}}{{template "detail" (detail "Program" .ProgramName)}}{{with .TermName}}{{template "detail" (detail "Term" .)}}{{end}}{{template "detail" (detail "Application Status" .ApplicationStatus)}}{{with .AlsoSentTo}}{{template "detail" (detail "Also Sent To" .)}}{{end}}
+Message:
+{{.Message}}
+
+This email cannot be replied to. To answer, email {{.MenteeName}} at {{.MenteeEmail}}.
+{{template "footer" .}}

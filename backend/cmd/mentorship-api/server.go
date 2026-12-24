@@ -18,6 +18,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/handler"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/authservice"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/clients"
@@ -115,11 +116,17 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	programTermRepo := db.NewProgramTermRepository(pool)
 	programMemberRepo := db.NewProgramMemberRepository(pool)
 	applicationRepo := db.NewApplicationRepository(pool)
+	auditBuilder := audit.NewBuilder(audit.DefaultSchemas()...)
+	auditCapture := db.NewAuditCapture(cfg.Audit, auditBuilder)
+	userRepo.SetAuditCapture(auditCapture)
+	programRepo.SetAuditCapture(auditCapture)
+	programTermRepo.SetAuditCapture(auditCapture)
+	programMemberRepo.SetAuditCapture(auditCapture)
+	applicationRepo.SetAuditCapture(auditCapture)
 	taskRepo := db.NewTaskRepository(pool)
 	menteeRepo := db.NewMenteeRepository(pool)
 	mentorRepo := db.NewMentorRepository(pool)
 	platformSummaryRepo := db.NewPlatformSummaryRepository(pool)
-	rosterRepo := db.NewRosterRepository(pool)
 
 	var natsConn *nats.Conn
 	if cfg.FGA.NATSURL != "" {
@@ -188,15 +195,21 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	menteeSvc := service.NewMenteeService(menteeRepo)
 	mentorSvc := service.NewMentorService(mentorRepo)
 	platformSummarySvc := service.NewPlatformSummaryService(platformSummaryRepo)
-	rosterSvc := service.NewRosterService(rosterRepo)
 	fundingStatsSvc := service.NewFundingStatsService(programRepo)
 	objectDeletions := db.NewObjectDeletionRepository(pool)
-	fileSvc := service.NewFileService(db.NewFileRepository(pool), objectDeletions, programRepo, programMemberRepo, taskSvc, taskSvc, logoBucket, attachments)
+	fileRepo := db.NewFileRepository(pool)
+	fileRepo.SetAuditCapture(auditCapture)
+	fileSvc := service.NewFileService(fileRepo, objectDeletions, programRepo, programMemberRepo, taskSvc, taskSvc, logoBucket, attachments)
 	if natsConn != nil {
 		fileSvc.SetAccessChecker(fga.NewAccessChecker(natsConn))
 	}
 
 	relayCtx, relayCancel := context.WithCancel(ctx)
+	if cfg.Audit.CaptureEnabled {
+		refresher := db.NewAuditRefresher(pool, auditCapture, cfg.Audit.ServiceActor)
+		refresher.SetLogger(logger)
+		go refresher.Run(relayCtx, cfg.Audit.RelayInterval)
+	}
 	if logoStore != nil || attachmentStore != nil {
 		relayBuckets := map[domain.ObjectBucket]objectstore.RelayBucket{}
 		if logoStore != nil {
@@ -230,6 +243,13 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 		indexRelay := indexer.NewRelay(indexOutbox, js, cfg.FGA.RelayBatch, cfg.Indexer.ServiceToken)
 		indexRelay.SetLogger(logger)
 		go indexRelay.Run(relayCtx, cfg.FGA.RelayInterval)
+		if cfg.Audit.DispatchEnabled() {
+			auditOutbox := db.NewAuditOutboxRepository(pool)
+			auditOutbox.SetMaxAttempts(cfg.Audit.RelayMaxAttempts)
+			auditRelay := indexer.NewAuditRelay(auditOutbox, js, auditBuilder, cfg.Audit, cfg.FGA.RelayBatch)
+			auditRelay.SetLogger(logger)
+			go auditRelay.Run(relayCtx, cfg.Audit.RelayInterval)
+		}
 	}
 
 	// Handlers
@@ -244,7 +264,6 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	menteeH := handler.NewMenteeHandler(menteeSvc)
 	mentorH := handler.NewMentorHandler(mentorSvc)
 	platformSummaryH := handler.NewPlatformSummaryHandler(platformSummarySvc)
-	rosterH := handler.NewRosterHandler(rosterSvc)
 	fundingStatsH := handler.NewFundingStatsHandler(fundingStatsSvc)
 	fileH := handler.NewFileHandler(fileSvc, programSvc)
 
@@ -328,10 +347,12 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 
 			// Program management views
 			r.Get("/programs/{id}/management-summary", programH.GetManagementSummary)
+			r.Get("/programs/{id}/submitter", programH.GetSubmitter)
 			r.Get("/programs/{id}/term-management", programTermH.ListManagementByProgram)
 			r.Get("/programs/{id}/member-management", programMemberH.ListMentorManagement)
 
 			// Mentor invite — both the invite token and signed principal are required.
+			r.Get("/mentor-invites/{token}", mentorInviteH.GetInvite)
 			r.Post("/mentor-invites/{token}/accept", mentorInviteH.AcceptInvite)
 			r.Post("/mentor-invites/{token}/decline", mentorInviteH.DeclineInvite)
 
@@ -341,6 +362,7 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			r.Patch("/me", userH.UpdateMe)
 			r.Delete("/me", userH.DeleteMe)
 			r.Get("/me/applications", applicationH.ListByMe)
+			r.Post("/me/applications/{id}/completion-letter", applicationH.SendCompletionLetter)
 			r.Get("/me/programs", programH.ListMine)
 			r.Get("/me/mentor-programs", mentorH.ListMine)
 			r.Get("/me/program-memberships", programMemberH.ListMine)
@@ -396,6 +418,8 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			r.Post("/applications/{id}/withdraw", applicationH.Withdraw)
 			r.Post("/applications/{id}/withdraw-for-mentee", applicationH.WithdrawForMentee)
 			r.Post("/applications/{id}/reapply", applicationH.Reapply)
+			r.Get("/applications/{id}/contacts", applicationH.ListContacts)
+			r.Post("/applications/{id}/contacts/message", applicationH.SendContactMessage)
 			r.Delete("/applications/{id}", applicationH.Delete)
 			r.Post("/programs/{programID}/terms/{id}/applications/bulk-decline", applicationH.BulkDeclineByTerm)
 			r.Get("/programs/{programID}/terms/{id}/applications/export", applicationH.ExportByTerm)
@@ -416,12 +440,6 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			authTransfer.Post("/tasks/{id}/file-upload", fileH.UploadTaskFile)
 			authTransfer.Get("/tasks/{id}/file-download", fileH.DownloadTaskFile)
 			r.Delete("/tasks/{id}/file", fileH.DeleteTaskFile)
-
-			// These cluster-local platform-management routes use backend scope checks;
-			// they are intentionally not exposed through the Heimdall RuleSet yet.
-			r.Get("/admin/approver-team/members", rosterH.ListApprovers)
-			r.Post("/admin/approver-team/members", rosterH.AddApprover)
-			r.Delete("/admin/approver-team/members/{userID}", rosterH.RemoveApprover)
 		})
 	}
 	requireGatewayPrincipal = func(next http.Handler) http.Handler {
@@ -462,6 +480,7 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 	r.Route("/mentorship/v1", func(r chi.Router) {
 		r.Use(jwtAuth.GatewayMiddleware)
 		r.Use(handler.IndexMetadata)
+		r.Use(handler.AuditActor)
 		routes(r)
 	})
 

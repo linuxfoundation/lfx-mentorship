@@ -48,10 +48,11 @@ spec:
               image: "{{ .Values.termStatusCronJob.image.repository | default .Values.image.repository }}:{{ .Values.termStatusCronJob.image.tag | default (required "image.tag is required" .Values.image.tag) }}"
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["/app/term-status"]
-              {{- with .Values.env }}
               env:
+                {{- include "lfx-v2-mentorship-service.auditEnv" (dict "root" . "dispatch" false) | nindent 16 }}
+                {{- with .Values.env }}
                 {{- toYaml . | nindent 16 }}
-              {{- end }}
+                {{- end }}
               envFrom:
                 - configMapRef:
                     name: {{ include "lfx-v2-mentorship-service.fullname" . }}-config

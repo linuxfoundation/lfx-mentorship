@@ -16,6 +16,9 @@ type ProgramMentorManagementRow struct {
 	CreatedOn      time.Time            `json:"created_on"`
 	UpdatedOn      time.Time            `json:"updated_on"`
 	ProfileCreated bool                 `json:"profile_created"`
+	// PendingAccount marks an invitation sent by email to someone with no LF account yet;
+	// such a row has an empty user_id and shows only its email.
+	PendingAccount bool `json:"pending_account"`
 }
 
 // ProgramMemberStatus enumerates valid values for program_members.status.
@@ -61,8 +64,9 @@ func (t MemberType) IsValid() bool {
 
 // ProgramMember maps to the public.program_members table.
 type ProgramMember struct {
-	ID         string               `json:"id"`
-	ProgramID  string               `json:"program_id"`
+	ID        string `json:"id"`
+	ProgramID string `json:"program_id"`
+	// UserID is empty for an invitation sent by email to someone with no LF account yet.
 	UserID     string               `json:"user_id"`
 	MemberType MemberType           `json:"member_type"`
 	Status     *ProgramMemberStatus `json:"status,omitempty"`
@@ -77,12 +81,15 @@ type ProgramMemberCreateInput struct {
 	UserID string `json:"user_id"`
 	// LFID identifies the user instead of UserID; a person who has never signed in
 	// gets a user created from their LF account.
-	LFID       string               `json:"lfid,omitempty"`
-	MemberType MemberType           `json:"member_type"`
-	Status     *ProgramMemberStatus `json:"status,omitempty"`
+	LFID       string     `json:"lfid,omitempty"`
+	MemberType MemberType `json:"member_type"`
+	// Status is set by the server when it writes the row; ProgramMemberService.Create
+	// rejects a request that sets it.
+	Status *ProgramMemberStatus `json:"status,omitempty"`
 	// Email is stored on the member and, when neither UserID nor LFID is set, identifies the invitee's LF account.
 	Email *string `json:"email,omitempty"`
-	// ActorID is the caller's user ID, named as the inviter in a mentor invite email; not persisted.
+	// ActorID is the caller's user ID: Create requires an active Program Admin of
+	// the program, and a mentor invite email names them as the inviter. Not persisted.
 	ActorID string `json:"-"`
 }
 
@@ -115,4 +122,11 @@ type UserPrincipal struct {
 	LFID   string `json:"lfid"`
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
+}
+
+// MentorInvite is the program an open mentor invitation is for, shown to the
+// invitee before they accept or decline.
+type MentorInvite struct {
+	ProgramID   string `json:"program_id"`
+	ProgramName string `json:"program_name"`
 }

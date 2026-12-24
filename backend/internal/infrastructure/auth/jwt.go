@@ -22,7 +22,6 @@ import (
 
 const DefaultClockSkew = 5 * time.Second
 const ScopeMe = "access:me"
-const scopeManageApprovers = "manage:mentorship:approvers"
 
 type contextKey int
 
@@ -207,21 +206,6 @@ func bearerToken(r *http.Request) (string, error) {
 func IsGatewayPrincipal(ctx context.Context) bool {
 	value, _ := ctx.Value(gatewayPrincipalKey).(bool)
 	return value
-}
-
-func ScopeManageApprovers() string { return scopeManageApprovers }
-
-func HasScope(ctx context.Context, scope string) bool {
-	p := PrincipalFromContext(ctx)
-	if p == nil {
-		return false
-	}
-	for _, value := range strings.Fields(p.Scope) {
-		if value == scope {
-			return true
-		}
-	}
-	return false
 }
 
 func ContextWithPrincipal(ctx context.Context, p *models.Principal) context.Context {

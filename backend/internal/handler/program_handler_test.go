@@ -20,11 +20,13 @@ import (
 )
 
 type stubProgramSvc struct {
+	list                       func(context.Context, models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error)
 	listCatalog                func(context.Context, models.ProgramFilter) ([]*models.ProgramCatalogItem, *models.PaginationMeta, error)
 	getCatalog                 func(context.Context, string) (*models.ProgramCatalogItem, error)
 	getByID                    func(context.Context, string) (*models.Program, error)
 	getBySlug                  func(context.Context, string) (*models.Program, error)
 	getManagementSummary       func(context.Context, string) (*models.ProgramManagementSummary, error)
+	getSubmitter               func(context.Context, string) (*models.ProgramSubmitter, error)
 	nameAvailable              func(context.Context, string, string) (bool, error)
 	listMentees                func(context.Context, string) ([]*models.ProgramCatalogMentee, error)
 	listMine                   func(context.Context, string, models.AdministeredProgramFilter) ([]*models.AdministeredProgram, *models.PaginationMeta, error)
@@ -51,7 +53,10 @@ func (s *stubProgramSvc) GetBySlug(ctx context.Context, id string) (*models.Prog
 	}
 	return &models.Program{ID: id, Status: models.ProgramStatusPublished}, nil
 }
-func (s *stubProgramSvc) List(context.Context, models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error) {
+func (s *stubProgramSvc) List(ctx context.Context, f models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error) {
+	if s.list != nil {
+		return s.list(ctx, f)
+	}
 	return []*models.Program{}, &models.PaginationMeta{}, nil
 }
 func (s *stubProgramSvc) GetEnrollmentTemplate(context.Context, string) (*models.ProgramEnrollmentTemplate, error) {
@@ -65,6 +70,12 @@ func (s *stubProgramSvc) GetManagementSummary(ctx context.Context, id string) (*
 }
 func (s *stubProgramSvc) GetHeaderProjection(ctx context.Context, id string) (*models.ProgramHeaderProjection, error) {
 	return &models.ProgramHeaderProjection{Program: &models.Program{ID: id}}, nil
+}
+func (s *stubProgramSvc) GetSubmitter(ctx context.Context, id string) (*models.ProgramSubmitter, error) {
+	if s.getSubmitter != nil {
+		return s.getSubmitter(ctx, id)
+	}
+	return &models.ProgramSubmitter{}, nil
 }
 func (s *stubProgramSvc) NameAvailable(ctx context.Context, name, excludeProgramID string) (bool, error) {
 	if s.nameAvailable != nil {
@@ -1076,6 +1087,68 @@ func TestProgramHandler_Create_MapsIndustry(t *testing.T) {
 	}
 }
 
+func TestProgramHandler_Create_MapsAcceptMentorRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "omitted", want: false},
+		{name: "on", body: `"acceptMentorRequests":true,`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured models.ProgramEnrollmentInput
+			h := handler.NewProgramHandler(&stubProgramSvc{
+				createEnrollment: func(_ context.Context, input models.ProgramEnrollmentInput) (*models.Program, error) {
+					captured = input
+					return &models.Program{ID: "p1"}, nil
+				},
+			})
+			body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","skills":["Go"],"termsAccepted":true,` + tc.body +
+				`"terms":[{"name":"Spring","startDate":"2026-03-01","endDate":"2026-05-31","applicationStartDate":"2026-01-15","applicationEndDate":"2026-02-15"}]}`
+			r := requestWithPrincipal(httptest.NewRequest(http.MethodPost, "/v1/programs", strings.NewReader(body)), "creator-1")
+			w := httptest.NewRecorder()
+			h.Create(w, r)
+
+			if w.Code != http.StatusCreated {
+				t.Fatalf("got %d; want 201: %s", w.Code, w.Body.String())
+			}
+			if captured.Program.AcceptMentorRequests != tc.want {
+				t.Errorf("AcceptMentorRequests = %v; want %v", captured.Program.AcceptMentorRequests, tc.want)
+			}
+		})
+	}
+}
+
+func TestProgramHandler_List_MentorRequestsOpenFilter(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{query: "", want: false},
+		{query: "?mentor_requests_open=true", want: true},
+		{query: "?mentor_requests_open=false", want: false},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			var captured models.ProgramFilter
+			h := handler.NewProgramHandler(&stubProgramSvc{
+				list: func(_ context.Context, f models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error) {
+					captured = f
+					return []*models.Program{}, &models.PaginationMeta{}, nil
+				},
+			})
+			w := httptest.NewRecorder()
+			h.List(w, httptest.NewRequest(http.MethodGet, "/v1/programs"+tc.query, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("got %d; want 200", w.Code)
+			}
+			if captured.MentorRequestsOpen != tc.want || captured.Status != string(models.ProgramStatusPublished) {
+				t.Errorf("filter = %+v; want MentorRequestsOpen=%v on published programs", captured, tc.want)
+			}
+		})
+	}
+}
+
 func TestProgramHandler_HideUnhide(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1134,5 +1207,97 @@ func TestProgramHandler_HideUnhide(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProgramHandler_GetSubmitter(t *testing.T) {
+	name, email := "Jane Doe", "jane.doe@example.org"
+	var gotID string
+	h := handler.NewProgramHandler(&stubProgramSvc{
+		getSubmitter: func(_ context.Context, id string) (*models.ProgramSubmitter, error) {
+			gotID = id
+			return &models.ProgramSubmitter{LFID: "janedoe", Name: &name, Email: &email}, nil
+		},
+	})
+	r := httptest.NewRequest(http.MethodGet, "/v1/programs/3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b/submitter", nil)
+	r = requestWithPrincipal(r, "reviewer-1")
+	r = requestWithChiParam(r, "id", "3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b")
+	w := httptest.NewRecorder()
+	h.GetSubmitter(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d; want 200: %s", w.Code, w.Body.String())
+	}
+	if gotID != "3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b" {
+		t.Fatalf("service got program %q; want 3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b", gotID)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body["lfid"] != "janedoe" || body["name"] != name || body["email"] != email {
+		t.Fatalf("body = %v", body)
+	}
+	if _, ok := body["avatar_url"]; ok {
+		t.Fatalf("avatar_url must be omitted when absent: %v", body)
+	}
+}
+
+func TestProgramHandler_GetSubmitter_RequiresPrincipal(t *testing.T) {
+	h := handler.NewProgramHandler(&stubProgramSvc{
+		getSubmitter: func(context.Context, string) (*models.ProgramSubmitter, error) {
+			t.Fatal("submitter must not be read without a principal")
+			return nil, nil
+		},
+	})
+	r := httptest.NewRequest(http.MethodGet, "/v1/programs/3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b/submitter", nil)
+	r = requestWithChiParam(r, "id", "3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b")
+	w := httptest.NewRecorder()
+	h.GetSubmitter(w, r)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d; want 401", w.Code)
+	}
+}
+
+func TestProgramHandler_GetSubmitter_NotFound(t *testing.T) {
+	for name, err := range map[string]error{
+		"unknown program": domain.ErrProgramNotFound,
+		"no submitter":    domain.ErrUserNotFound,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := handler.NewProgramHandler(&stubProgramSvc{
+				getSubmitter: func(context.Context, string) (*models.ProgramSubmitter, error) {
+					return nil, fmt.Errorf("get program submitter: %w", err)
+				},
+			})
+			r := httptest.NewRequest(http.MethodGet, "/v1/programs/3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b/submitter", nil)
+			r = requestWithPrincipal(r, "reviewer-1")
+			r = requestWithChiParam(r, "id", "3f2b8c1e-7a44-4d0e-9b55-0c1d2e3f4a5b")
+			w := httptest.NewRecorder()
+			h.GetSubmitter(w, r)
+
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("got %d; want 404", w.Code)
+			}
+		})
+	}
+}
+
+func TestProgramHandler_GetSubmitter_RejectsNonUUID(t *testing.T) {
+	h := handler.NewProgramHandler(&stubProgramSvc{
+		getSubmitter: func(context.Context, string) (*models.ProgramSubmitter, error) {
+			t.Fatal("submitter must not be read for a non-UUID id")
+			return nil, nil
+		},
+	})
+	r := httptest.NewRequest(http.MethodGet, "/v1/programs/some-slug/submitter", nil)
+	r = requestWithPrincipal(r, "reviewer-1")
+	r = requestWithChiParam(r, "id", "some-slug")
+	w := httptest.NewRecorder()
+	h.GetSubmitter(w, r)
+
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("got %d; want 404", w.Code)
 	}
 }

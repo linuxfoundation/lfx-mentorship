@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 # Build stage
-FROM cgr.dev/chainguard/go:latest-dev@sha256:21e9c8e3133f0aad37910aa30f437e31958ed15cd4494957e04e5d5e4bab9f69 AS builder
+FROM cgr.dev/chainguard/go:latest-dev@sha256:12b02b9f84197e22786e72eb18a584c3f5f4603710cec5b7b951e351504e1d4f AS builder
 
 WORKDIR /build
 
@@ -34,7 +34,13 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     -o /build/user-backfill ./cmd/user-backfill \
  && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags "-s -w" \
-    -o /build/term-status ./cmd/term-status
+    -o /build/term-status ./cmd/term-status \
+ && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags "-s -w" \
+    -o /build/program-project-sync ./cmd/program-project-sync \
+ && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags "-s -w" \
+    -o /build/audit-bootstrap ./cmd/audit-bootstrap
 
 # Runtime stage
 # Distroless static image minimizes runtime attack surface while retaining CA certs.
@@ -49,6 +55,8 @@ COPY --from=builder /build/prerequisite-reminder ./prerequisite-reminder
 COPY --from=builder /build/approver-admin ./approver-admin
 COPY --from=builder /build/user-backfill ./user-backfill
 COPY --from=builder /build/term-status ./term-status
+COPY --from=builder /build/program-project-sync ./program-project-sync
+COPY --from=builder /build/audit-bootstrap ./audit-bootstrap
 
 EXPOSE 8080
 

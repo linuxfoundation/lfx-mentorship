@@ -62,7 +62,7 @@ const (
 )
 
 const (
-	// monthLayout renders a term as the legacy acceptance email did.
+	// monthLayout renders a term as the legacy acceptance and graduation emails did.
 	monthLayout = "January 2006"
 	// dateLayout renders a calendar date in task and graduation emails.
 	dateLayout = "January 2, 2006"
@@ -83,6 +83,9 @@ const (
 	selfServeMentorInvitesPath = selfServeMentorshipPath + "/mentor/invites"
 	// selfServeMentorProfilePath is the mentor profile form; a mentor who already has a profile is sent on to their programs.
 	selfServeMentorProfilePath = selfServeMentorshipPath + "/mentor"
+	// selfServeLoginPath signs in, or signs up through the LF login page's sign-up link, then
+	// opens the page in its returnTo parameter.
+	selfServeLoginPath = "/login"
 	// selfServeMentorOwnProfilePath is where a mentor views and edits their own profile.
 	selfServeMentorOwnProfilePath = selfServeMentorshipPath + "/mentor/profile"
 	// selfServeMenteeOverviewPath is the mentee's home page in Self Serve.
@@ -241,6 +244,34 @@ func (n *Notifier) NotifyMentorInvited(ctx context.Context, programID, userID, i
 	})
 }
 
+// NotifyMentorInvitedByEmail emails an invitation to address, which no LF account uses yet. It lists
+// the three steps in order: create an LF account with this address, create a mentor profile, then
+// answer the invitation. The link only works for an account that uses the address.
+func (n *Notifier) NotifyMentorInvitedByEmail(ctx context.Context, programID, address, inviterID, token string) {
+	n.dispatch(ctx, templateMentorInvitedNoAccount, func(ctx context.Context) ([]Message, error) {
+		program, err := n.repos.Programs.GetByID(ctx, programID)
+		if err != nil {
+			return nil, fmt.Errorf("get program: %w", err)
+		}
+		to := strings.TrimSpace(address)
+		if to == "" {
+			return nil, errors.New("email invitation has no address")
+		}
+		inviter := n.inviterName(ctx, inviterID)
+		msg, err := render(templateMentorInvitedNoAccount, to, inviter+" invited you to mentor "+program.Name, templateData{
+			RecipientName: greetingFallback,
+			ProgramName:   program.Name,
+			ProgramURL:    n.programURL(program),
+			InviterName:   inviter,
+			InviteeEmail:  to,
+			SignUpURL:     n.selfServeLink(selfServeLoginPath + "?returnTo=" + url.QueryEscape(selfServeMentorProfilePath)),
+			ProfileURL:    n.selfServeLink(selfServeMentorProfilePath),
+			InviteURL:     n.selfServeLink(selfServeMentorInvitesPath + "?token=" + url.QueryEscape(token)),
+		})
+		return []Message{msg}, err
+	})
+}
+
 // inviterName is the inviting admin's name. The inviter is context for the mentor; an unknown or
 // unnamed inviter, or a failed lookup, must not hold back the invite.
 func (n *Notifier) inviterName(ctx context.Context, inviterID string) string {
@@ -270,6 +301,28 @@ func (n *Notifier) NotifyMentorDeclined(ctx context.Context, programID, userID s
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ProgramURL:    n.programURL(program),
+		})
+		return []Message{msg}, err
+	})
+}
+
+// NotifyMentorApproved tells the mentor a program admin approved their request.
+func (n *Notifier) NotifyMentorApproved(ctx context.Context, programID, userID string) {
+	n.dispatch(ctx, templateMentorApproved, func(ctx context.Context) ([]Message, error) {
+		program, err := n.repos.Programs.GetByID(ctx, programID)
+		if err != nil {
+			return nil, fmt.Errorf("get program: %w", err)
+		}
+		user, to, err := n.recipient(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		link := n.selfServeLink(selfServeMentorProfilePath)
+		msg, err := render(templateMentorApproved, to, "Your mentor request for "+program.Name+" was approved", templateData{
+			RecipientName: firstName(user),
+			ProgramName:   program.Name,
+			ProgramURL:    link,
+			ManageURL:     link,
 		})
 		return []Message{msg}, err
 	})
@@ -706,29 +759,76 @@ func (n *Notifier) NotifyMenteeWithdrawn(ctx context.Context, applicationID stri
 // NotifyMenteeGraduated sends the mentee a letter certifying they completed the program.
 func (n *Notifier) NotifyMenteeGraduated(ctx context.Context, applicationID string) {
 	n.dispatch(ctx, templateMenteeGraduated, func(ctx context.Context) ([]Message, error) {
-		app, term, program, err := n.applicationContext(ctx, applicationID)
+		msg, err := n.graduationLetter(ctx, applicationID)
 		if err != nil {
 			return nil, err
 		}
-		user, to, err := n.recipient(ctx, app.UserID)
-		if err != nil {
-			return nil, err
-		}
-		mentors, err := n.mentorNames(ctx, program.ID)
-		if err != nil {
-			return nil, err
-		}
-		msg, err := render(templateMenteeGraduated, to, "Congratulations! You have graduated from "+program.Name+" mentorship program.", templateData{
-			Letter:             true,
-			IssuedDate:         time.Now().UTC().Format(dateLayout),
-			MenteeName:         fullName(user, deref(user.LFID)),
-			ProgramName:        program.Name,
-			ProgramDescription: strings.TrimSpace(deref(program.Description)),
-			TermStart:          termDate(term.StartDateTime, dateLayout),
-			TermEnd:            termDate(term.EndDateTime, dateLayout),
-			MentorNames:        mentors,
+		return []Message{msg}, nil
+	})
+}
+
+// SendMenteeGraduationLetter sends the mentee a new issue of their graduation letter and waits for
+// the send, so the caller learns whether it went out. The copy for the copy inbox still goes in the
+// background, and its failure is only logged.
+func (n *Notifier) SendMenteeGraduationLetter(ctx context.Context, applicationID string) error {
+	ctx, span := notifierTracer.Start(ctx, "email.send "+templateMenteeGraduated)
+	defer span.End()
+
+	lookupCtx, cancel := context.WithTimeout(ctx, n.lookupTimeout)
+	msg, err := n.graduationLetter(lookupCtx, applicationID)
+	cancel()
+	if err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("build graduation letter: %w", err)
+	}
+	if n.copyInbox != "" {
+		n.dispatch(ctx, templateMenteeGraduated, func(context.Context) ([]Message, error) {
+			return n.copies([]Message{msg}), nil
 		})
-		return []Message{msg}, err
+	}
+	if !n.recipientAllowed(strings.ToLower(msg.To)) {
+		n.logger.InfoContext(ctx, "email notification suppressed", "notification", templateMenteeGraduated)
+		return nil
+	}
+	receipt, err := n.send(ctx, msg)
+	if err != nil {
+		span.RecordError(err)
+		return fmt.Errorf("%w: send graduation letter: %w", domain.ErrUpstreamUnavailable, err)
+	}
+	n.logger.InfoContext(ctx, "email notification sent", "notification", templateMenteeGraduated, "email_id", receipt.EmailID)
+	return nil
+}
+
+// graduationLetter builds the mentee's graduation letter from current data, dated today. It links
+// the mentee's public page only when that page lists the mentorship: the program is published and
+// the term is not deleted.
+func (n *Notifier) graduationLetter(ctx context.Context, applicationID string) (Message, error) {
+	app, term, program, err := n.applicationContext(ctx, applicationID)
+	if err != nil {
+		return Message{}, err
+	}
+	user, to, err := n.recipient(ctx, app.UserID)
+	if err != nil {
+		return Message{}, err
+	}
+	mentors, err := n.mentorNames(ctx, program.ID)
+	if err != nil {
+		return Message{}, err
+	}
+	var profileURL string
+	if program.Status == models.ProgramStatusPublished && term.Status != models.ProgramTermStatusDeleted {
+		profileURL = n.publicURL + "/mentees/" + url.PathEscape(app.UserID)
+	}
+	return render(templateMenteeGraduated, to, "Congratulations! You have graduated from "+program.Name+" mentorship program.", templateData{
+		Letter:             true,
+		IssuedDate:         time.Now().UTC().Format(dateLayout),
+		MenteeName:         fullName(user, deref(user.LFID)),
+		ProgramName:        program.Name,
+		ProgramDescription: strings.TrimSpace(deref(program.Description)),
+		TermStart:          termDate(term.StartDateTime, monthLayout),
+		TermEnd:            termDate(term.EndDateTime, monthLayout),
+		MentorNames:        mentors,
+		ProfileURL:         profileURL,
 	})
 }
 
@@ -1066,6 +1166,12 @@ func adminContacts(admins []recipientUser) []adminContact {
 // profile holds what the user typed. An account with a full name needs no name parts. A failed
 // profile lookup keeps what was filled so far.
 func (n *Notifier) user(ctx context.Context, userID string) (*models.User, error) {
+	return n.resolveUser(ctx, userID, false)
+}
+
+// resolveUser is user, except that when strict a failed profile lookup is returned rather than
+// logged, so a caller that must not drop a recipient never mistakes it for a missing address.
+func (n *Notifier) resolveUser(ctx context.Context, userID string, strict bool) (*models.User, error) {
 	user, err := n.repos.Users.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -1088,6 +1194,9 @@ func (n *Notifier) user(ctx context.Context, userID string) (*models.User, error
 	for offset := 0; missing(); {
 		page, meta, err := n.repos.Profiles.List(ctx, models.UserProfileFilter{UserID: userID, Limit: profilePageSize, Offset: offset})
 		if err != nil {
+			if strict {
+				return nil, fmt.Errorf("profile fallback for user %s: %w", userID, err)
+			}
 			n.logger.WarnContext(ctx, "profile fallback unavailable", "user_id", userID, "error", err)
 			break
 		}

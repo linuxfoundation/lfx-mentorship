@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,10 @@ type stubAppRepo struct {
 	bulkDecline       func(context.Context, string) ([]*models.Application, error)
 	listPastMentees   func(context.Context, string) ([]*models.Application, error)
 	listRemindersDue  func(context.Context, time.Time) ([]*models.PrerequisiteReminderCandidate, error)
+	claimLetter       func(context.Context, string, time.Duration) (bool, error)
+	releaseLetter     func(context.Context, string) error
+	claimContact      func(context.Context, string, time.Duration) (bool, error)
+	releaseContact    func(context.Context, string) error
 }
 
 func (m *stubAppRepo) GetByID(ctx context.Context, id string) (*models.Application, error) {
@@ -146,6 +151,30 @@ func (m *stubAppRepo) ListPrerequisiteRemindersDue(ctx context.Context, now time
 	}
 	return nil, nil
 }
+func (m *stubAppRepo) ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	if m.claimLetter != nil {
+		return m.claimLetter(ctx, id, cooldown)
+	}
+	return true, nil
+}
+func (m *stubAppRepo) ReleaseCompletionLetterSend(ctx context.Context, id string) error {
+	if m.releaseLetter != nil {
+		return m.releaseLetter(ctx, id)
+	}
+	return nil
+}
+func (m *stubAppRepo) ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error) {
+	if m.claimContact != nil {
+		return m.claimContact(ctx, id, cooldown)
+	}
+	return true, nil
+}
+func (m *stubAppRepo) ReleaseContactMessageSend(ctx context.Context, id string) error {
+	if m.releaseContact != nil {
+		return m.releaseContact(ctx, id)
+	}
+	return nil
+}
 
 type stubTermRepo struct {
 	getByID              func(context.Context, string) (*models.ProgramTerm, error)
@@ -229,6 +258,7 @@ type stubProgRepo struct {
 	getBySlug         func(context.Context, string) (*models.Program, error)
 	list              func(context.Context, models.ProgramFilter) ([]*models.Program, *models.PaginationMeta, error)
 	managementSummary func(context.Context, string) (*models.ProgramManagementSummary, error)
+	getSubmitter      func(context.Context, string) (*models.ProgramSubmitter, error)
 	nameAvailable     func(context.Context, string, string) (bool, error)
 	listCatalog       func(context.Context, models.ProgramFilter) ([]*models.ProgramCatalogItem, *models.PaginationMeta, error)
 	getCatalog        func(context.Context, string) (*models.ProgramCatalogItem, error)
@@ -277,6 +307,12 @@ func (m *stubProgRepo) GetManagementSummary(ctx context.Context, id string) (*mo
 }
 func (m *stubProgRepo) GetHeaderProjection(ctx context.Context, id string) (*models.ProgramHeaderProjection, error) {
 	return &models.ProgramHeaderProjection{Program: &models.Program{ID: id}}, nil
+}
+func (m *stubProgRepo) GetSubmitter(ctx context.Context, id string) (*models.ProgramSubmitter, error) {
+	if m.getSubmitter != nil {
+		return m.getSubmitter(ctx, id)
+	}
+	return &models.ProgramSubmitter{}, nil
 }
 func (m *stubProgRepo) NameAvailable(ctx context.Context, name, excludeProgramID string) (bool, error) {
 	if m.nameAvailable != nil {
@@ -427,7 +463,9 @@ type stubNotifier struct {
 	profilesCreated           []models.UserProfileType
 	mentorInvitedCalls        int
 	mentorInviters            []string
+	emailInvites              []string
 	mentorDeclinedCalls       int
+	mentorApprovedCalls       int
 	adminMentorDeclinedCalls  int
 	adminMentorAcceptedCalls  int
 	adminMentorRequestedCalls int
@@ -441,6 +479,10 @@ type stubNotifier struct {
 	taskAssignedCalls         int
 	changesRequestedReasons   []string
 	prerequisiteReminders     []string
+	graduationLetters         []string
+	graduationLetterErr       error
+	contactMessages           []models.MenteeContactMessage
+	contactMessageErr         error
 }
 
 func (n *stubNotifier) NotifyProgramSubmitted(_ context.Context, _, submitterID string) {
@@ -460,7 +502,11 @@ func (n *stubNotifier) NotifyMentorInvited(_ context.Context, _, _, inviterID, _
 	n.mentorInvitedCalls++
 	n.mentorInviters = append(n.mentorInviters, inviterID)
 }
+func (n *stubNotifier) NotifyMentorInvitedByEmail(_ context.Context, _, address, _, _ string) {
+	n.emailInvites = append(n.emailInvites, address)
+}
 func (n *stubNotifier) NotifyMentorDeclined(_ context.Context, _, _ string) { n.mentorDeclinedCalls++ }
+func (n *stubNotifier) NotifyMentorApproved(_ context.Context, _, _ string) { n.mentorApprovedCalls++ }
 func (n *stubNotifier) NotifyAdminMentorDeclined(_ context.Context, _, _ string) {
 	n.adminMentorDeclinedCalls++
 }
@@ -483,6 +529,21 @@ func (n *stubNotifier) NotifyMenteeAccepted(_ context.Context, _, _ string) { n.
 func (n *stubNotifier) NotifyMenteeDeclined(_ context.Context, _ string)    { n.menteeDeclinedCalls++ }
 func (n *stubNotifier) NotifyMenteeWithdrawn(_ context.Context, _ string)   { n.menteeWithdrawnCalls++ }
 func (n *stubNotifier) NotifyMenteeGraduated(_ context.Context, _ string)   { n.menteeGraduatedCalls++ }
+func (n *stubNotifier) SendMenteeGraduationLetter(_ context.Context, applicationID string) error {
+	n.graduationLetters = append(n.graduationLetters, applicationID)
+	return n.graduationLetterErr
+}
+func (n *stubNotifier) SendMenteeContactMessage(_ context.Context, message models.MenteeContactMessage) (int, error) {
+	n.contactMessages = append(n.contactMessages, message)
+	if n.contactMessageErr != nil {
+		return 0, n.contactMessageErr
+	}
+	recipients := len(message.Mentors)
+	if message.ProgramAdmin {
+		recipients++
+	}
+	return recipients, nil
+}
 func (n *stubNotifier) NotifyMenteeTaskAssigned(_ context.Context, _ string) {
 	n.taskAssignedCalls++
 }
@@ -972,6 +1033,12 @@ func TestApplicationService_Update_WalkBackTransitions(t *testing.T) {
 		{name: "re-open withdrawn", from: models.ApplicationStatusWithdrawn, role: models.ApplicationRoleMentee, to: models.ApplicationStatusPending},
 		{name: "re-open declined", from: models.ApplicationStatusDeclined, role: models.ApplicationRoleMentee, to: models.ApplicationStatusPending},
 		{name: "undo mentee graduation", from: models.ApplicationStatusGraduated, role: models.ApplicationRoleMentee, to: models.ApplicationStatusAccepted},
+		{name: "undo dropped out", from: models.ApplicationStatusDroppedOut, role: models.ApplicationRoleMentee, to: models.ApplicationStatusAccepted},
+		{name: "undo removed", from: models.ApplicationStatusRemoved, role: models.ApplicationRoleMentee, to: models.ApplicationStatusAccepted},
+		{name: "undo withdrawn by admin", from: models.ApplicationStatusAdminWithdrawn, role: models.ApplicationRoleMentee, to: models.ApplicationStatusAccepted},
+		{name: "re-open withdrawn by admin", from: models.ApplicationStatusAdminWithdrawn, role: models.ApplicationRoleMentee, to: models.ApplicationStatusPending, wantErr: domain.ErrInvalidStateTransition},
+		{name: "graduate dropped out", from: models.ApplicationStatusDroppedOut, role: models.ApplicationRoleMentee, to: models.ApplicationStatusGraduated, wantErr: domain.ErrInvalidStateTransition},
+		{name: "remove dropped out", from: models.ApplicationStatusDroppedOut, role: models.ApplicationRoleMentee, to: models.ApplicationStatusRemoved, wantErr: domain.ErrInvalidStateTransition},
 		{name: "accept withdrawn", from: models.ApplicationStatusWithdrawn, role: models.ApplicationRoleMentee, to: models.ApplicationStatusAccepted, wantErr: domain.ErrInvalidStateTransition},
 		{name: "decline graduated", from: models.ApplicationStatusGraduated, role: models.ApplicationRoleMentee, to: models.ApplicationStatusDeclined, wantErr: domain.ErrInvalidStateTransition},
 	} {
@@ -1021,6 +1088,8 @@ func TestApplicationService_Update_WalkBackNeedsProgramAdmin(t *testing.T) {
 		{name: "applicant re-opens own withdrawn", from: models.ApplicationStatusWithdrawn, to: models.ApplicationStatusPending, actor: "mentee-1"},
 		{name: "applicant re-opens own declined", from: models.ApplicationStatusDeclined, to: models.ApplicationStatusPending, actor: "mentee-1"},
 		{name: "applicant undoes own graduation", from: models.ApplicationStatusGraduated, to: models.ApplicationStatusAccepted, actor: "mentee-1"},
+		{name: "mentor undoes dropped out", from: models.ApplicationStatusDroppedOut, to: models.ApplicationStatusAccepted, actor: "mentor-1"},
+		{name: "applicant undoes own removal", from: models.ApplicationStatusRemoved, to: models.ApplicationStatusAccepted, actor: "mentee-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &stubAppRepo{
@@ -1042,31 +1111,175 @@ func TestApplicationService_Update_WalkBackNeedsProgramAdmin(t *testing.T) {
 	}
 }
 
-// Undoing a graduation keeps the stored attendance type and sends no acceptance email.
-func TestApplicationService_Update_UndoGraduationSendsNothing(t *testing.T) {
-	attType := models.AttendanceTypeFullTime
-	var sentAttendance *models.AttendanceType
+// Returning an ended mentorship to accepted, whether graduated or ended without graduating, keeps
+// the stored attendance type and sends no acceptance email.
+func TestApplicationService_Update_UndoEndedMentorshipSendsNothing(t *testing.T) {
+	for _, from := range []models.ApplicationStatus{
+		models.ApplicationStatusGraduated, models.ApplicationStatusDroppedOut,
+		models.ApplicationStatusRemoved, models.ApplicationStatusAdminWithdrawn,
+	} {
+		t.Run(string(from), func(t *testing.T) {
+			attType := models.AttendanceTypeFullTime
+			var sentAttendance *models.AttendanceType
+			repo := &stubAppRepo{
+				getByID: func(_ context.Context, id string) (*models.Application, error) {
+					return &models.Application{ID: id, Status: from, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, AttendanceType: &attType}, nil
+				},
+				update: func(_ context.Context, id string, in models.ApplicationUpdateInput) (*models.Application, error) {
+					sentAttendance = in.AttendanceType
+					return &models.Application{ID: id, Status: models.ApplicationStatusAccepted, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, AttendanceType: &attType}, nil
+				},
+			}
+			n := &stubNotifier{}
+			next := models.ApplicationStatusAccepted
+			// A client resending its acceptance payload cannot change the stored attendance type.
+			other := models.AttendanceTypePartTime
+			if _, err := newApplicationSvcWithNotifier(repo, &stubTermRepo{}, n).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, AttendanceType: &other, ActorID: "reviewer"}); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			if sentAttendance != nil {
+				t.Fatalf("attendance_type = %v; want none sent, so the stored one is kept", *sentAttendance)
+			}
+			if got := n.menteeDecisions(); got != (menteeDecisionCalls{}) {
+				t.Fatalf("notifications = %+v; want none", got)
+			}
+		})
+	}
+}
+
+// Ending an accepted mentee's mentorship without graduating them needs a note with the reason, for
+// each of the four results; nothing is written without one. Declining a pending application and
+// graduating need none.
+func TestApplicationService_Update_EndWithoutGraduatingRequiresNote(t *testing.T) {
+	blank := "  \n "
+	for _, tc := range []struct {
+		name     string
+		from, to models.ApplicationStatus
+		note     *string
+		wantErr  error
+	}{
+		{name: "dropped out without note", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDroppedOut, wantErr: domain.ErrInvalidInput},
+		{name: "removed without note", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusRemoved, wantErr: domain.ErrInvalidInput},
+		{name: "withdrawn by admin without note", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusAdminWithdrawn, wantErr: domain.ErrInvalidInput},
+		{name: "declined after acceptance without note", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDeclined, wantErr: domain.ErrInvalidInput},
+		{name: "dropped out with blank note", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDroppedOut, note: &blank, wantErr: domain.ErrInvalidInput},
+		{name: "declined while pending", from: models.ApplicationStatusPending, to: models.ApplicationStatusDeclined},
+		{name: "graduated", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusGraduated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			written := false
+			repo := &stubAppRepo{
+				getByID: func(_ context.Context, id string) (*models.Application, error) {
+					return &models.Application{ID: id, Status: tc.from, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee}, nil
+				},
+				update: func(_ context.Context, id string, in models.ApplicationUpdateInput) (*models.Application, error) {
+					written = true
+					return &models.Application{ID: id, Status: *in.Status, Role: models.ApplicationRoleMentee}, nil
+				},
+			}
+			next := tc.to
+			_, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, Note: tc.note, ActorID: "reviewer"})
+			if tc.wantErr == nil && err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v; want %v", err, tc.wantErr)
+			}
+			if written != (tc.wantErr == nil) {
+				t.Fatalf("written = %v; want %v", written, tc.wantErr == nil)
+			}
+		})
+	}
+}
+
+// The note sent with a status change reaches the repository as an entry to append, with the date,
+// the new status's label and the actor's name, or their ID when the name is unknown.
+func TestApplicationService_Update_StatusNoteEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name, actorName, wantActor string
+	}{
+		{name: "named actor", actorName: "Ada Admin", wantActor: "Ada Admin"},
+		{name: "unnamed actor", wantActor: "reviewer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got models.ApplicationUpdateInput
+			repo := &stubAppRepo{
+				getByID: func(_ context.Context, id string) (*models.Application, error) {
+					return &models.Application{ID: id, Status: models.ApplicationStatusAccepted, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee}, nil
+				},
+				update: func(_ context.Context, id string, in models.ApplicationUpdateInput) (*models.Application, error) {
+					got = in
+					return &models.Application{ID: id, Status: *in.Status, Role: models.ApplicationRoleMentee}, nil
+				},
+			}
+			next := models.ApplicationStatusAdminWithdrawn
+			note := "  Unforeseen circumstances.  "
+			if _, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, Note: &note, ActorID: "reviewer", ActorName: tc.actorName}); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			want := "[" + time.Now().UTC().Format(time.DateOnly) + "] Withdrawn by admin by " + tc.wantActor + ": Unforeseen circumstances."
+			if got.NoteEntry == nil || *got.NoteEntry != want {
+				t.Fatalf("NoteEntry = %v; want %q", got.NoteEntry, want)
+			}
+			if got.ReviewerNote != nil {
+				t.Fatalf("ReviewerNote = %q; want none, so the private note is appended to rather than replaced", *got.ReviewerNote)
+			}
+		})
+	}
+}
+
+// A note belongs to a status change; sent alone it is refused rather than dropped.
+func TestApplicationService_Update_NoteWithoutStatus(t *testing.T) {
+	repo := &stubAppRepo{update: func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error) {
+		t.Fatal("a note without a status change was written")
+		return nil, nil
+	}}
+	note := "A reason."
+	if _, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Note: &note, ActorID: "reviewer"}); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("err = %v; want ErrInvalidInput", err)
+	}
+}
+
+// An applicant withdrawing their own application cannot add to the private note, which only the
+// program's reviewers write.
+func TestApplicationService_Update_SelfWithdrawRefusesNote(t *testing.T) {
 	repo := &stubAppRepo{
 		getByID: func(_ context.Context, id string) (*models.Application, error) {
-			return &models.Application{ID: id, Status: models.ApplicationStatusGraduated, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, AttendanceType: &attType}, nil
+			return &models.Application{ID: id, Status: models.ApplicationStatusPending, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee}, nil
 		},
-		update: func(_ context.Context, id string, in models.ApplicationUpdateInput) (*models.Application, error) {
-			sentAttendance = in.AttendanceType
-			return &models.Application{ID: id, Status: models.ApplicationStatusAccepted, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, AttendanceType: &attType}, nil
+		update: func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error) {
+			t.Fatal("the applicant wrote to the private note")
+			return nil, nil
 		},
 	}
-	n := &stubNotifier{}
-	next := models.ApplicationStatusAccepted
-	// A client resending its acceptance payload cannot change the stored attendance type.
-	other := models.AttendanceTypePartTime
-	if _, err := newApplicationSvcWithNotifier(repo, &stubTermRepo{}, n).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, AttendanceType: &other, ActorID: "reviewer"}); err != nil {
-		t.Fatalf("Update: %v", err)
+	next, note := models.ApplicationStatusWithdrawn, "A note of my own."
+	if _, err := newApplicationSvc(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, Note: &note, ActorID: "mentee-1"}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("err = %v; want ErrForbidden", err)
 	}
-	if sentAttendance != nil {
-		t.Fatalf("attendance_type = %v; want none sent, so the stored one is kept", *sentAttendance)
-	}
-	if got := n.menteeDecisions(); got != (menteeDecisionCalls{}) {
-		t.Fatalf("notifications = %+v; want none", got)
+}
+
+// Only a Program Admin ends a mentorship without graduating the mentee: a mentor reviewing the
+// application, or the mentee themselves, is refused before anything is written.
+func TestApplicationService_Update_EndWithoutGraduatingNeedsProgramAdmin(t *testing.T) {
+	for _, to := range []models.ApplicationStatus{models.ApplicationStatusDroppedOut, models.ApplicationStatusRemoved, models.ApplicationStatusAdminWithdrawn} {
+		for _, actor := range []string{"mentor-1", "mentee-1"} {
+			t.Run(string(to)+" by "+actor, func(t *testing.T) {
+				repo := &stubAppRepo{
+					getByID: func(_ context.Context, id string) (*models.Application, error) {
+						return &models.Application{ID: id, Status: models.ApplicationStatusAccepted, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee}, nil
+					},
+					update: func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error) {
+						t.Fatal("a non-admin ended the mentorship")
+						return nil, nil
+					},
+				}
+				svc := service.NewApplicationService(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}, approvedMentor(), menteeProfiles(1), &stubNotifier{})
+				next, note := to, "A reason."
+				if _, err := svc.Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, Note: &note, ActorID: actor}); !errors.Is(err, domain.ErrForbidden) {
+					t.Fatalf("err = %v; want ErrForbidden", err)
+				}
+			})
+		}
 	}
 }
 
@@ -1134,15 +1347,6 @@ func TestApplicationService_Update_ReopenAddsMissingPrerequisites(t *testing.T) 
 	}
 }
 
-func TestApplicationService_Update_InvalidProgramTermStatus_Rejected(t *testing.T) {
-	svc := newApplicationSvc(&stubAppRepo{}, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{})
-	bad := models.ProgramTermStatus("ajar") // not a member of the enum
-	_, err := svc.Update(context.Background(), "app-1", models.ApplicationUpdateInput{ProgramTermStatus: &bad})
-	if !errors.Is(err, domain.ErrInvalidInput) {
-		t.Errorf("expected ErrInvalidInput for unknown program_term_status, got %v", err)
-	}
-}
-
 func TestApplicationService_Create_InvalidAttendanceType_Rejected(t *testing.T) {
 	svc := newApplicationSvc(&stubAppRepo{}, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{})
 	bad := models.AttendanceType("weekends") // not a member of the enum
@@ -1153,6 +1357,157 @@ func TestApplicationService_Create_InvalidAttendanceType_Rejected(t *testing.T) 
 	})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Errorf("expected ErrInvalidInput for unknown attendance_type, got %v", err)
+	}
+}
+
+// letterSends records the completion letter sends the stub repository claims and releases, and
+// refuses a claim for an application it already holds, as the cooldown does.
+type letterSends struct {
+	held      map[string]bool
+	claims    []string
+	cooldowns []time.Duration
+	releases  []string
+}
+
+// completionLetterSvc serves app as the only application, tracks letter sends in sends, and fails
+// the test on any application write.
+func completionLetterSvc(t *testing.T, app *models.Application, notifier *stubNotifier, sends *letterSends) *service.ApplicationService {
+	t.Helper()
+	sends.held = map[string]bool{}
+	repo := &stubAppRepo{
+		getByID: func(_ context.Context, id string) (*models.Application, error) {
+			if id != app.ID {
+				return nil, domain.ErrApplicationNotFound
+			}
+			return app, nil
+		},
+		update: func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error) {
+			t.Fatal("sending the completion letter must not update the application")
+			return nil, nil
+		},
+		claimLetter: func(_ context.Context, id string, cooldown time.Duration) (bool, error) {
+			sends.claims = append(sends.claims, id)
+			sends.cooldowns = append(sends.cooldowns, cooldown)
+			if sends.held[id] {
+				return false, nil
+			}
+			sends.held[id] = true
+			return true, nil
+		},
+		releaseLetter: func(_ context.Context, id string) error {
+			sends.releases = append(sends.releases, id)
+			delete(sends.held, id)
+			return nil
+		},
+	}
+	return service.NewApplicationService(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}, approvedProgramAdmin(), menteeProfiles(1), notifier)
+}
+
+func TestApplicationService_SendCompletionLetter_SendsForOwnGraduatedApplication(t *testing.T) {
+	notifier := &stubNotifier{}
+	app := &models.Application{ID: "app-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated, ProgramTermID: "term-1"}
+	sends := &letterSends{}
+	svc := completionLetterSvc(t, app, notifier, sends)
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); err != nil {
+		t.Fatalf("SendCompletionLetter: %v", err)
+	}
+	if !slices.Equal(notifier.graduationLetters, []string{"app-1"}) {
+		t.Fatalf("graduation letters = %v, want [app-1]", notifier.graduationLetters)
+	}
+	if notifier.menteeGraduatedCalls != 0 {
+		t.Fatalf("graduation notified %d times; the letter alone must be sent", notifier.menteeGraduatedCalls)
+	}
+	if !slices.Equal(sends.claims, []string{"app-1"}) || sends.cooldowns[0] <= 0 || len(sends.releases) != 0 {
+		t.Fatalf("claims = %v with cooldowns %v, releases = %v; want one claim for app-1 with a cooldown, kept", sends.claims, sends.cooldowns, sends.releases)
+	}
+}
+
+// A repeat within the cooldown is refused before anything is sent.
+func TestApplicationService_SendCompletionLetter_ThrottlesRepeat(t *testing.T) {
+	notifier := &stubNotifier{}
+	app := &models.Application{ID: "app-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated}
+	svc := completionLetterSvc(t, app, notifier, &letterSends{})
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); err != nil {
+		t.Fatalf("first send: %v", err)
+	}
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); !errors.Is(err, domain.ErrTooManyRequests) {
+		t.Fatalf("repeat send err = %v, want ErrTooManyRequests", err)
+	}
+	if len(notifier.graduationLetters) != 1 {
+		t.Fatalf("graduation letters = %v, want only the first", notifier.graduationLetters)
+	}
+}
+
+func TestApplicationService_SendCompletionLetter_ReportsClaimFailure(t *testing.T) {
+	notifier := &stubNotifier{}
+	dbErr := errors.New("database down")
+	repo := &stubAppRepo{
+		getByID: func(_ context.Context, id string) (*models.Application, error) {
+			return &models.Application{ID: id, UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated}, nil
+		},
+		claimLetter: func(context.Context, string, time.Duration) (bool, error) { return false, dbErr },
+	}
+	svc := service.NewApplicationService(repo, &stubTaskRepo{}, &stubTermRepo{}, &stubProgRepo{}, approvedProgramAdmin(), menteeProfiles(1), notifier)
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); !errors.Is(err, dbErr) {
+		t.Fatalf("err = %v, want the claim error", err)
+	}
+	if len(notifier.graduationLetters) != 0 {
+		t.Fatalf("letter sent without a claim: %v", notifier.graduationLetters)
+	}
+}
+
+func TestApplicationService_SendCompletionLetter_Refusals(t *testing.T) {
+	graduated := models.ApplicationStatusGraduated
+	for name, tc := range map[string]struct {
+		app     models.Application
+		id      string
+		actorID string
+		want    error
+	}{
+		"no actor":                {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: graduated}, id: "app-1", want: domain.ErrForbidden},
+		"missing application":     {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: graduated}, id: "app-2", actorID: "mentee-1", want: domain.ErrApplicationNotFound},
+		"another user's":          {app: models.Application{UserID: "mentee-2", Role: models.ApplicationRoleMentee, Status: graduated}, id: "app-1", actorID: "mentee-1", want: domain.ErrApplicationNotFound},
+		"mentor application":      {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentor, Status: graduated}, id: "app-1", actorID: "mentee-1", want: domain.ErrApplicationNotFound},
+		"accepted, not graduated": {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusAccepted}, id: "app-1", actorID: "mentee-1", want: domain.ErrInvalidStateTransition},
+		"withdrawn":               {app: models.Application{UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusWithdrawn}, id: "app-1", actorID: "mentee-1", want: domain.ErrInvalidStateTransition},
+	} {
+		t.Run(name, func(t *testing.T) {
+			notifier := &stubNotifier{}
+			app := tc.app
+			app.ID = "app-1"
+			sends := &letterSends{}
+			svc := completionLetterSvc(t, &app, notifier, sends)
+
+			err := svc.SendCompletionLetter(context.Background(), tc.id, tc.actorID)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if len(notifier.graduationLetters) != 0 || len(sends.claims) != 0 {
+				t.Fatalf("refused request sent letters %v and claimed %v", notifier.graduationLetters, sends.claims)
+			}
+		})
+	}
+}
+
+func TestApplicationService_SendCompletionLetter_ReportsSendFailure(t *testing.T) {
+	notifier := &stubNotifier{graduationLetterErr: fmt.Errorf("%w: email service down", domain.ErrUpstreamUnavailable)}
+	app := &models.Application{ID: "app-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee, Status: models.ApplicationStatusGraduated}
+	sends := &letterSends{}
+	svc := completionLetterSvc(t, app, notifier, sends)
+
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); !errors.Is(err, domain.ErrUpstreamUnavailable) {
+		t.Fatalf("err = %v, want ErrUpstreamUnavailable", err)
+	}
+	// The failed send does not hold the cooldown, so the graduate can try again at once.
+	if !slices.Equal(sends.releases, []string{"app-1"}) {
+		t.Fatalf("releases = %v, want [app-1]", sends.releases)
+	}
+	notifier.graduationLetterErr = nil
+	if err := svc.SendCompletionLetter(context.Background(), "app-1", "mentee-1"); err != nil {
+		t.Fatalf("retry after a failed send: %v", err)
 	}
 }
 
@@ -1397,10 +1752,14 @@ func TestApplicationService_Update_NotifiesMenteeOfStatusChange(t *testing.T) {
 		from, to models.ApplicationStatus
 		role     models.ApplicationRole
 		actor    string
+		note     string
 		want     menteeDecisionCalls
 	}{
 		{name: "declined while pending", from: models.ApplicationStatusPending, to: models.ApplicationStatusDeclined, role: models.ApplicationRoleMentee, actor: "reviewer", want: menteeDecisionCalls{declined: 1}},
-		{name: "declined after acceptance", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDeclined, role: models.ApplicationRoleMentee, actor: "reviewer", want: menteeDecisionCalls{declined: 1}},
+		{name: "declined after acceptance", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDeclined, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Accepted by mistake.", want: menteeDecisionCalls{declined: 1}},
+		{name: "withdrawn by admin", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusAdminWithdrawn, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Unforeseen circumstances.", want: menteeDecisionCalls{withdrawn: 1}},
+		{name: "dropped out", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusDroppedOut, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Stopped responding."},
+		{name: "removed", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusRemoved, role: models.ApplicationRoleMentee, actor: "reviewer", note: "Poor performance."},
 		{name: "self-withdrawn", from: models.ApplicationStatusPending, to: models.ApplicationStatusWithdrawn, role: models.ApplicationRoleMentee, actor: "mentee-1", want: menteeDecisionCalls{withdrawn: 1}},
 		{name: "graduated", from: models.ApplicationStatusAccepted, to: models.ApplicationStatusGraduated, role: models.ApplicationRoleMentee, actor: "reviewer", want: menteeDecisionCalls{graduated: 1}},
 		{name: "re-opened after withdrawal", from: models.ApplicationStatusWithdrawn, to: models.ApplicationStatusPending, role: models.ApplicationRoleMentee, actor: "reviewer"},
@@ -1417,7 +1776,11 @@ func TestApplicationService_Update_NotifiesMenteeOfStatusChange(t *testing.T) {
 			}
 			n := &stubNotifier{}
 			next := tc.to
-			if _, err := newApplicationSvcWithNotifier(repo, &stubTermRepo{}, n).Update(context.Background(), "app-1", models.ApplicationUpdateInput{Status: &next, ActorID: tc.actor}); err != nil {
+			input := models.ApplicationUpdateInput{Status: &next, ActorID: tc.actor}
+			if tc.note != "" {
+				input.Note = &tc.note
+			}
+			if _, err := newApplicationSvcWithNotifier(repo, &stubTermRepo{}, n).Update(context.Background(), "app-1", input); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
 			if got := n.menteeDecisions(); got != tc.want {
@@ -1549,10 +1912,15 @@ func TestApplicationService_AssistedWithdrawal_NotifiesMentee(t *testing.T) {
 	}
 }
 
-// A declined or graduated application is a final outcome: withdrawing it would let the mentee
-// reapply to the term, which a decline forbids.
+// Only a pending application is withdrawn on the mentee's behalf. A declined or graduated application
+// is a final outcome: withdrawing it would let the mentee reapply to the term, which a decline
+// forbids. An accepted mentee's mentorship ends through the status route, with a note, and an ended
+// one is returned to accepted there.
 func TestApplicationService_AssistedWithdrawal_RefusesFinalOutcomes(t *testing.T) {
-	for _, from := range []models.ApplicationStatus{models.ApplicationStatusDeclined, models.ApplicationStatusGraduated} {
+	for _, from := range []models.ApplicationStatus{
+		models.ApplicationStatusAccepted, models.ApplicationStatusDeclined, models.ApplicationStatusGraduated,
+		models.ApplicationStatusDroppedOut, models.ApplicationStatusRemoved, models.ApplicationStatusAdminWithdrawn,
+	} {
 		repo := &stubAppRepo{
 			getByID: func(_ context.Context, id string) (*models.Application, error) {
 				return &models.Application{ID: id, Status: from, ProgramTermID: "term-1", UserID: "mentee-1", Role: models.ApplicationRoleMentee}, nil

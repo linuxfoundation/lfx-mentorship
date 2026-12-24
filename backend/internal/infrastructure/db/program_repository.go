@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/infrastructure/audit"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -23,7 +24,13 @@ var programTracer = otel.Tracer("programs-db")
 
 // ProgramRepository implements domain.ProgramRepository against PostgreSQL.
 type ProgramRepository struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	audit *AuditCapture
+}
+
+// SetAuditCapture turns on audit capture for this repository's writes; nil keeps it off.
+func (r *ProgramRepository) SetAuditCapture(c *AuditCapture) {
+	r.audit = c
 }
 
 // NewProgramRepository creates a new ProgramRepository.
@@ -36,15 +43,32 @@ const programSelectCols = `
 	programs.description, programs.logo_url, programs.website_url, programs.repo_link,
 	programs.code_of_conduct, programs.industry, programs.color, programs.lfid,
 	programs.cii_project_id, programs.accept_applications,
-	programs.terms_and_conditions, programs.program_term_status, programs.discover_sort_rank,
-	COALESCE(pfs.amount_raised, programs.amount_raised) AS amount_raised,
-	programs.mentee_needs, programs.task_templates, programs.created_on, programs.updated_on`
+	programs.accept_mentor_requests, ` + sqlMentorRequestsOpen + ` AS mentor_requests_open,
+	programs.terms_and_conditions, programs.discover_sort_rank,
+	COALESCE(pfs.amount_raised, 0) AS amount_raised,
+	programs.task_templates, programs.created_on, programs.updated_on`
 
+// programReturningCols are the programSelectCols of a row just inserted, which has no funding yet.
 const programReturningCols = `
 	id, lf_project_uid AS project_uid, lf_project_slug AS project_slug, lf_project_name AS project_name, lf_project_logo_url AS project_logo_url, name, slug, status, is_paid, description, logo_url, website_url, repo_link,
 	code_of_conduct, industry, color, lfid, cii_project_id, accept_applications,
-	terms_and_conditions, program_term_status, discover_sort_rank, amount_raised,
-	mentee_needs, task_templates, created_on, updated_on`
+	accept_mentor_requests, ` + sqlMentorRequestsOpen + ` AS mentor_requests_open,
+	terms_and_conditions, discover_sort_rank, 0::numeric AS amount_raised,
+	task_templates, created_on, updated_on`
+
+// sqlHasUnendedTerm is true for a programs row with an open term whose end date is
+// still in the future.
+const sqlHasUnendedTerm = `EXISTS (
+	SELECT 1 FROM program_terms pt
+	WHERE pt.program_id = programs.id
+	  AND pt.status = '` + string(models.ProgramTermStatusOpen) + `'
+	  AND pt.end_date_time > NOW()
+)`
+
+// sqlMentorRequestsOpen is Program.MentorRequestsOpen for a programs row: published,
+// accepting mentor requests, and with a term that has not ended.
+const sqlMentorRequestsOpen = `(programs.status = '` + string(models.ProgramStatusPublished) + `'
+	AND programs.accept_mentor_requests AND ` + sqlHasUnendedTerm + `)`
 
 const programsWithFundingFrom = `
 	FROM programs
@@ -55,8 +79,8 @@ func scanProgram(row pgx.Row) (*models.Program, error) {
 	err := row.Scan(
 		&p.ID, &p.ProjectUID, &p.ProjectSlug, &p.ProjectName, &p.ProjectLogoURL, &p.Name, &p.Slug, &p.Status, &p.IsPaid, &p.Description, &p.LogoURL,
 		&p.WebsiteURL, &p.RepoLink, &p.CodeOfConduct, &p.Industry, &p.Color, &p.LFID,
-		&p.CIIProjectID, &p.AcceptApplications, &p.TermsAndConditions, &p.ProgramTermStatus,
-		&p.DiscoverSortRank, &p.AmountRaised, &p.MenteeNeeds, &p.TaskTemplates,
+		&p.CIIProjectID, &p.AcceptApplications, &p.AcceptMentorRequests, &p.MentorRequestsOpen, &p.TermsAndConditions,
+		&p.DiscoverSortRank, &p.AmountRaised, &p.TaskTemplates,
 		&p.CreatedOn, &p.UpdatedOn,
 	)
 	if err != nil {
@@ -65,12 +89,8 @@ func scanProgram(row pgx.Row) (*models.Program, error) {
 	return &p, nil
 }
 
-func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, program *models.Program, action string) error {
-	headers := domain.SanitizedIndexHeaders(domain.IndexHeadersFromContext(ctx))
-	headerData, err := json.Marshal(headers)
-	if err != nil {
-		return err
-	}
+// programIndexDocument builds a program's current search document, with its stats and skills.
+func programIndexDocument(ctx context.Context, tx pgx.Tx, program *models.Program) (ProgramIndexDocument, error) {
 	document := NewProgramIndexDocument(program)
 	if err := tx.QueryRow(ctx, `
 		SELECT
@@ -79,13 +99,31 @@ func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, program *models.Program
 			(SELECT COUNT(*) FROM applications a JOIN program_terms pt ON pt.id = a.program_term_id WHERE pt.program_id = $1 AND a.role = 'mentee' AND a.status = 'graduated')
 		FROM program_members
 		WHERE program_id = $1`, program.ID).Scan(&document.Stats.Mentors, &document.Stats.Mentees, &document.Stats.Graduated); err != nil {
-		return fmt.Errorf("resolve program index stats: %w", err)
+		return ProgramIndexDocument{}, fmt.Errorf("resolve program index stats: %w", err)
 	}
 	if err := tx.QueryRow(ctx, `
 		SELECT COALESCE(array_agg(skill ORDER BY skill), ARRAY[]::text[])
 		FROM program_skills
 		WHERE program_id = $1`, program.ID).Scan(&document.Skills); err != nil {
-		return fmt.Errorf("resolve program index skills: %w", err)
+		return ProgramIndexDocument{}, fmt.Errorf("resolve program index skills: %w", err)
+	}
+	return document, nil
+}
+
+func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, capture *AuditCapture, program *models.Program, action string) error {
+	// While capture is on, mentorship_program is an audited type: the indexer refuses its legacy
+	// messages, so nothing goes to index_outbox for it.
+	if capture.Enabled() {
+		return nil
+	}
+	headers := domain.SanitizedIndexHeaders(domain.IndexHeadersFromContext(ctx))
+	headerData, err := json.Marshal(headers)
+	if err != nil {
+		return err
+	}
+	document, err := programIndexDocument(ctx, tx, program)
+	if err != nil {
+		return err
 	}
 	data, err := json.Marshal(document)
 	if err != nil {
@@ -114,15 +152,22 @@ func enqueueProgramIndex(ctx context.Context, tx pgx.Tx, program *models.Program
 	return err
 }
 
-func enqueueProgramIndexByID(ctx context.Context, tx pgx.Tx, programID string) error {
+func enqueueProgramIndexByID(ctx context.Context, tx pgx.Tx, capture *AuditCapture, programID string) error {
+	if capture.Enabled() {
+		// Copied or computed data changed: refresh after commit, under the program lock.
+		return queueProgramRefresh(ctx, tx, programID)
+	}
 	program, err := scanProgram(tx.QueryRow(ctx, `SELECT`+programSelectCols+programsWithFundingFrom+` WHERE programs.id = $1`, programID))
 	if err != nil {
 		return fmt.Errorf("load program for index refresh: %w", err)
 	}
-	return enqueueProgramIndex(ctx, tx, program, "updated")
+	return enqueueProgramIndex(ctx, tx, capture, program, "updated")
 }
 
-func enqueueProgramIndexDelete(ctx context.Context, tx pgx.Tx, id string) error {
+func enqueueProgramIndexDelete(ctx context.Context, tx pgx.Tx, capture *AuditCapture, id string) error {
+	if capture.Enabled() {
+		return nil
+	}
 	headers := domain.SanitizedIndexHeaders(domain.IndexHeadersFromContext(ctx))
 	headerData, err := json.Marshal(headers)
 	if err != nil {
@@ -409,6 +454,9 @@ func (r *ProgramRepository) List(ctx context.Context, filter models.ProgramFilte
 		args = append(args, containsPattern(filter.Search))
 		where += fmt.Sprintf(` AND programs.name ILIKE $%d`, len(args))
 	}
+	if filter.MentorRequestsOpen {
+		where += ` AND ` + sqlMentorRequestsOpen
+	}
 
 	var total int
 	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM programs`+where, args...).Scan(&total); err != nil {
@@ -498,6 +546,40 @@ func (r *ProgramRepository) GetManagementSummary(ctx context.Context, programID 
 	return &summary, nil
 }
 
+// GetSubmitter returns the user whose LFID the program stores as its submitter, matched
+// ignoring letter case: sign-in can change the case of a user's stored LFID.
+// The name falls back to the given and family names when `users.name` is blank.
+// A submitter with no users row comes back with the LFID alone.
+func (r *ProgramRepository) GetSubmitter(ctx context.Context, programID string) (*models.ProgramSubmitter, error) {
+	ctx, span := programTracer.Start(ctx, "db.programs.GetSubmitter")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.program_id", programID))
+	const q = `
+		SELECT
+			NULLIF(TRIM(p.lfid), ''),
+			COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(CONCAT_WS(' ', u.given_name, u.family_name)), '')),
+			NULLIF(TRIM(u.email), ''),
+			NULLIF(TRIM(u.avatar_url), '')
+		FROM programs p
+		LEFT JOIN users u ON lower(u.lfid) = lower(p.lfid)
+		WHERE p.id = $1`
+	var lfid *string
+	var submitter models.ProgramSubmitter
+	err := r.pool.QueryRow(ctx, q, programID).Scan(&lfid, &submitter.Name, &submitter.Email, &submitter.AvatarURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrProgramNotFound
+	}
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("get program submitter: %w", err)
+	}
+	if lfid == nil {
+		return nil, domain.ErrUserNotFound
+	}
+	submitter.LFID = *lfid
+	return &submitter, nil
+}
+
 func (r *ProgramRepository) NameAvailable(ctx context.Context, name, excludeProgramID string) (bool, error) {
 	var exists bool
 	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM programs WHERE LOWER(name) = LOWER($1) AND ($2 = '' OR id::text <> $2))`, name, excludeProgramID).Scan(&exists); err != nil {
@@ -518,14 +600,19 @@ func catalogLimitOffset(filter models.ProgramFilter) (limit, offset int) {
 	return limit, offset
 }
 
+// sqlTermApplicationCutoff is the UTC instant, as a timestamp without time zone, at which the
+// application window of the program_terms row aliased pt closes: as in ProgramTerm.ApplicationWindow,
+// 36 hours after 00:00 UTC on its end date, the end of that date in UTC−12. NULL without an end date.
+const sqlTermApplicationCutoff = `(pt.application_end_date AT TIME ZONE 'UTC')::date + INTERVAL '36 hours'`
+
 // Term-derived discovery predicates, matching ProgramTerm.DiscoveryLabel / public catalog status.
-// The application window is compared by UTC calendar day, both days inclusive, as
-// ProgramTerm.ApplicationWindow does.
+// As in ProgramTerm.ApplicationWindow, the application window opens at 00:00 UTC on its start date
+// and closes at sqlTermApplicationCutoff.
 const (
 	// sqlTermAcceptsApplications is ProgramTerm.AcceptsApplications for the program_terms row aliased pt.
 	sqlTermAcceptsApplications = `pt.status = 'open'
-		  AND (NOW() AT TIME ZONE 'UTC')::date
-		      BETWEEN (pt.application_start_date AT TIME ZONE 'UTC')::date AND (pt.application_end_date AT TIME ZONE 'UTC')::date`
+		  AND (NOW() AT TIME ZONE 'UTC')::date >= (pt.application_start_date AT TIME ZONE 'UTC')::date
+		  AND (NOW() AT TIME ZONE 'UTC') < ` + sqlTermApplicationCutoff
 	sqlHasAcceptingTerm = `EXISTS (
 		SELECT 1 FROM program_terms pt
 		WHERE pt.program_id = programs.id
@@ -847,6 +934,9 @@ func (r *ProgramRepository) loadCatalogMentors(ctx context.Context, ids []string
 
 // Create inserts a new program and returns the persisted record.
 func (r *ProgramRepository) Create(ctx context.Context, input models.ProgramCreateInput) (*models.Program, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.Create")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -857,6 +947,9 @@ func (r *ProgramRepository) Create(ctx context.Context, input models.ProgramCrea
 	p, err := r.createInTx(ctx, tx, input)
 	if err != nil {
 		span.RecordError(err)
+		return nil, err
+	}
+	if err := r.recordProgramCreated(ctx, tx, p.ID, nil); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -871,7 +964,7 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 		INSERT INTO programs (
 			id, lf_project_uid, lf_project_slug, lf_project_name, lf_project_logo_url, name, slug, status, is_paid,
 			description, logo_url, website_url, repo_link, code_of_conduct, industry, color, lfid, cii_project_id,
-			accept_applications, terms_and_conditions, mentee_needs, task_templates
+			accept_applications, accept_mentor_requests, terms_and_conditions, task_templates
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
 		RETURNING` + programReturningCols
 
@@ -880,8 +973,8 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 		input.Name, input.Slug, input.Status, input.IsPaid,
 		input.Description, input.LogoURL, input.WebsiteURL, input.RepoLink,
 		input.CodeOfConduct, input.Industry, input.Color, input.LFID, input.CIIProjectID,
-		input.AcceptApplications, input.TermsAndConditions,
-		nilIfEmpty(input.MenteeNeeds), nilIfEmpty(input.TaskTemplates),
+		input.AcceptApplications, input.AcceptMentorRequests, input.TermsAndConditions,
+		nilIfEmpty(input.TaskTemplates),
 	))
 	if err != nil {
 		return nil, fmt.Errorf("create program: %w", err)
@@ -914,13 +1007,16 @@ func (r *ProgramRepository) createInTx(ctx context.Context, tx pgx.Tx, input mod
 	if err := enqueueObjectMarker(ctx, tx, "mentorship_program", p.ID, updateAccessOperation); err != nil {
 		return nil, err
 	}
-	if err := enqueueProgramIndex(ctx, tx, p, "created"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, p, "created"); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
 func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.ProgramEnrollmentInput) (*models.Program, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.CreateEnrollment")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -934,14 +1030,16 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 		span.RecordError(err)
 		return nil, err
 	}
+	termIDs := make([]string, 0, len(input.Terms))
 	for _, term := range input.Terms {
 		if term.ID == "" {
 			term.ID = uuid.NewString()
 		}
+		termIDs = append(termIDs, term.ID)
 		if term.Status == "" {
 			term.Status = models.ProgramTermStatusOpen
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO program_terms (id, program_id, name, status, active_users, start_date_time, end_date_time, application_start_date, application_end_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, term.ID, program.ID, term.Name, term.Status, term.ActiveUsers, term.StartDateTime, term.EndDateTime, term.ApplicationStartDate, term.ApplicationEndDate); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO program_terms (id, program_id, name, status, start_date_time, end_date_time, application_start_date, application_end_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, term.ID, program.ID, term.Name, term.Status, term.StartDateTime, term.EndDateTime, term.ApplicationStartDate, term.ApplicationEndDate); err != nil {
 			return nil, fmt.Errorf("create enrollment term: %w", err)
 		}
 	}
@@ -954,7 +1052,10 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 		}
 	}
 	// createInTx indexed the program before its skills existed; refresh the snapshot.
-	if err := enqueueProgramIndex(ctx, tx, program, "created"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "created"); err != nil {
+		return nil, err
+	}
+	if err := r.recordProgramCreated(ctx, tx, program.ID, termIDs); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -966,6 +1067,9 @@ func (r *ProgramRepository) CreateEnrollment(ctx context.Context, input models.P
 // Update patches the program, applies changes to the prerequisite tasks of its pending mentee
 // applications, and returns the updated record and the applications it flagged tasks_submitted.
 func (r *ProgramRepository) Update(ctx context.Context, id string, input models.ProgramUpdateInput, changes models.PrerequisiteChanges) (*models.Program, []string, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.Update")
 	defer span.End()
 	span.SetAttributes(attribute.String("db.program_id", id))
@@ -982,6 +1086,16 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 		return nil, nil, fmt.Errorf("begin update program transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := lockProgramForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	var termsBefore map[string]*models.ProgramTerm
+	if input.Terms != nil {
+		if termsBefore, err = termIDsOfProgram(ctx, tx, r.audit, id); err != nil {
+			return nil, nil, err
+		}
+	}
 	if input.Status != nil {
 		var current models.ProgramStatus
 		if err := tx.QueryRow(ctx, `SELECT status FROM programs WHERE id = $1 FOR UPDATE`, id).Scan(&current); errors.Is(err, pgx.ErrNoRows) {
@@ -1042,10 +1156,9 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 			cii_project_id      = COALESCE($14, cii_project_id),
 			accept_applications = COALESCE($15, accept_applications),
 			terms_and_conditions= COALESCE($16, terms_and_conditions),
-			program_term_status = COALESCE($17, program_term_status),
-			discover_sort_rank  = COALESCE($18, discover_sort_rank),
-			mentee_needs        = COALESCE($19, mentee_needs),
-			task_templates      = COALESCE($20, task_templates)
+			discover_sort_rank  = COALESCE($17, discover_sort_rank),
+			task_templates      = COALESCE($18, task_templates),
+			accept_mentor_requests = COALESCE($19, accept_mentor_requests)
 		WHERE id = $1
 		RETURNING id`
 
@@ -1060,8 +1173,8 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 		id, input.Name, input.Slug, statusVal, input.IsPaid,
 		input.Description, input.LogoURL, input.WebsiteURL, input.RepoLink,
 		input.CodeOfConduct, input.Industry, input.Color, input.LFID, input.CIIProjectID,
-		input.AcceptApplications, input.TermsAndConditions, input.ProgramTermStatus, input.DiscoverSortRank,
-		nilIfEmpty(input.MenteeNeeds), nilIfEmpty(input.TaskTemplates),
+		input.AcceptApplications, input.TermsAndConditions, input.DiscoverSortRank,
+		nilIfEmpty(input.TaskTemplates), input.AcceptMentorRequests,
 	).Scan(&updatedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, domain.ErrProgramNotFound
@@ -1100,8 +1213,24 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 	if err := enqueueObjectMarker(ctx, tx, "mentorship_program", updatedID, updateAccessOperation); err != nil {
 		return nil, nil, err
 	}
-	if err := enqueueProgramIndex(ctx, tx, p, "updated"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, p, "updated"); err != nil {
 		return nil, nil, err
+	}
+	after, err := loadProgramAuditState(ctx, tx, r.audit, updatedID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := recordProgramChange(ctx, tx, r.audit, audit.ActionUpdated, before, after); err != nil {
+		return nil, nil, err
+	}
+	if input.Terms != nil {
+		termsAfter, err := termIDsOfProgram(ctx, tx, r.audit, updatedID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := recordTermDiff(ctx, tx, r.audit, termsBefore, termsAfter); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, nil, fmt.Errorf("commit update program transaction: %w", err)
@@ -1111,6 +1240,9 @@ func (r *ProgramRepository) update(ctx context.Context, id string, input models.
 
 // Delete removes the program with the given ID.
 func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.Delete")
 	defer span.End()
 	tx, err := r.pool.Begin(ctx)
@@ -1125,6 +1257,19 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("lock program before delete: %w", err)
 	}
 	if err := lockProgramDescendants(ctx, tx, id); err != nil {
+		return err
+	}
+	// The cascade removes the terms with the program, so their states are read before the DELETE.
+	programBefore, err := loadProgramAuditState(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
+	termsBefore, err := loadProgramTermsForAudit(ctx, tx, r.audit, id)
+	if err != nil {
+		return err
+	}
+	membersBefore, err := loadProgramMembersForAudit(ctx, tx, r.audit, id)
+	if err != nil {
 		return err
 	}
 	applicationIDs, taskIDs, err := descendantIDsForProgram(ctx, tx, id)
@@ -1165,7 +1310,20 @@ func (r *ProgramRepository) Delete(ctx context.Context, id string) error {
 	if err := enqueueObjectMarker(ctx, tx, "mentorship_program", id, deleteAccessOperation); err != nil {
 		return err
 	}
-	if err := enqueueProgramIndexDelete(ctx, tx, id); err != nil {
+	if err := enqueueProgramIndexDelete(ctx, tx, r.audit, id); err != nil {
+		return err
+	}
+	for _, term := range termsBefore {
+		if err := recordTermChange(ctx, tx, r.audit, audit.ActionDeleted, term, nil); err != nil {
+			return err
+		}
+	}
+	for _, member := range membersBefore {
+		if err := recordMemberChange(ctx, tx, r.audit, audit.ActionDeleted, member, nil); err != nil {
+			return err
+		}
+	}
+	if err := recordProgramChange(ctx, tx, r.audit, audit.ActionDeleted, programBefore, nil); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1315,6 +1473,9 @@ func replaceProgramSkills(ctx context.Context, tx pgx.Tx, programID string, skil
 
 // AddSkill inserts a new skill for a program.
 func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, input models.ProgramSkillCreateInput) (*models.ProgramSkill, error) {
+	if err := r.audit.Gate(); err != nil {
+		return nil, err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.AddSkill")
 	defer span.End()
 
@@ -1324,6 +1485,10 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 		return nil, fmt.Errorf("begin add skill transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := lockProgramForAudit(ctx, tx, r.audit, programID)
+	if err != nil {
+		return nil, err
+	}
 	err = tx.QueryRow(ctx,
 		`INSERT INTO program_skills (program_id, skill) VALUES ($1, $2)
 		 ON CONFLICT (program_id, skill) DO UPDATE SET skill = EXCLUDED.skill
@@ -1341,7 +1506,10 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 	if err != nil {
 		return nil, fmt.Errorf("reload program for index update: %w", err)
 	}
-	if err := enqueueProgramIndex(ctx, tx, program, "updated"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "updated"); err != nil {
+		return nil, err
+	}
+	if err := finishProgramUpdate(ctx, tx, r.audit, programID, before); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1352,6 +1520,9 @@ func (r *ProgramRepository) AddSkill(ctx context.Context, programID string, inpu
 
 // DeleteSkill removes a skill scoped to its owning program.
 func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID string) error {
+	if err := r.audit.Gate(); err != nil {
+		return err
+	}
 	ctx, span := programTracer.Start(ctx, "db.programs.DeleteSkill")
 	defer span.End()
 
@@ -1360,6 +1531,10 @@ func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID 
 		return fmt.Errorf("begin delete skill transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	before, err := lockProgramForAudit(ctx, tx, r.audit, programID)
+	if err != nil {
+		return err
+	}
 
 	cmd, err := tx.Exec(ctx, `DELETE FROM program_skills WHERE id = $1 AND program_id = $2`, skillID, programID)
 	if err != nil {
@@ -1376,7 +1551,10 @@ func (r *ProgramRepository) DeleteSkill(ctx context.Context, programID, skillID 
 	if err != nil {
 		return fmt.Errorf("reload program for index update: %w", err)
 	}
-	if err := enqueueProgramIndex(ctx, tx, program, "updated"); err != nil {
+	if err := enqueueProgramIndex(ctx, tx, r.audit, program, "updated"); err != nil {
+		return err
+	}
+	if err := finishProgramUpdate(ctx, tx, r.audit, programID, before); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -1498,4 +1676,91 @@ func (r *ProgramRepository) BulkUpsertFundingStats(ctx context.Context, rows []m
 	}
 
 	return len(rows), nil
+}
+
+// ProgramProjectMetadata is a program's stored copy of its LF project's slug, name and logo.
+type ProgramProjectMetadata struct {
+	ProgramID  string
+	ProjectUID string
+	Slug       *string
+	Name       *string
+	LogoURL    *string
+}
+
+// ListProgramProjectMetadata returns every program that has an LF project, with the project
+// slug, name and logo it stores, ordered by project UID. It serves the program-project-sync
+// command and is not part of the domain repository interface.
+func (r *ProgramRepository) ListProgramProjectMetadata(ctx context.Context) ([]ProgramProjectMetadata, error) {
+	ctx, span := programTracer.Start(ctx, "db.programs.ListProgramProjectMetadata")
+	defer span.End()
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, lf_project_uid, lf_project_slug, lf_project_name, lf_project_logo_url
+		FROM programs
+		WHERE lf_project_uid IS NOT NULL AND lf_project_uid <> ''
+		ORDER BY lf_project_uid, id`)
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("list program project metadata: %w", err)
+	}
+	defer rows.Close()
+
+	var programs []ProgramProjectMetadata
+	for rows.Next() {
+		var p ProgramProjectMetadata
+		if err := rows.Scan(&p.ProgramID, &p.ProjectUID, &p.Slug, &p.Name, &p.LogoURL); err != nil {
+			span.RecordError(err)
+			return nil, fmt.Errorf("scan program project metadata: %w", err)
+		}
+		programs = append(programs, p)
+	}
+	if err := rows.Err(); err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("iterate program project metadata: %w", err)
+	}
+	return programs, nil
+}
+
+// SyncProjectMetadata stores project's slug, name and logo on every program of the LF project
+// whose stored values differ, and queues those programs for re-indexing in the same transaction.
+// It returns the IDs of the programs it changed. The difference is checked by the UPDATE itself,
+// so a program moved to another project since it was read is left alone. It serves the
+// program-project-sync command and is not part of the domain repository interface.
+func (r *ProgramRepository) SyncProjectMetadata(ctx context.Context, projectUID string, project models.ProjectMetadata) ([]string, error) {
+	ctx, span := programTracer.Start(ctx, "db.programs.SyncProjectMetadata")
+	defer span.End()
+	span.SetAttributes(attribute.String("db.project_uid", projectUID))
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("begin sync project metadata transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `
+		UPDATE programs SET lf_project_slug = $2, lf_project_name = $3, lf_project_logo_url = $4
+		WHERE lf_project_uid = $1
+			AND (lf_project_slug, lf_project_name, lf_project_logo_url) IS DISTINCT FROM ($2::text, $3::text, $4::text)
+		RETURNING id`, projectUID, project.Slug, project.Name, project.LogoURL)
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("update program project metadata: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("update program project metadata: %w", err)
+	}
+	for _, id := range ids {
+		if err := enqueueProgramIndexByID(ctx, tx, r.audit, id); err != nil {
+			span.RecordError(err)
+			return nil, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("commit sync project metadata transaction: %w", err)
+	}
+	return ids, nil
 }

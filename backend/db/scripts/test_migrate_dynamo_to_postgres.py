@@ -233,15 +233,32 @@ def test_tasks_import_with_legacy_status_category_and_submit_file(monkeypatch):
         {"id": "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5", "programTermId": term, "assigneeId": assignee, "status": "completed", "category": "prerequisite", "submitFile": "required"},
         {"id": "f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6", "programTermId": term, "assigneeId": assignee, "status": "incomplete", "category": "prerequisite", "submitFile": "", "custom": "false"},
     ]
-    tasks[0]["applicationStatus"] = " hold "
-    tasks[1]["applicationStatus"] = "approved"
     m.migrate_tasks(cur, tasks, {(term, assignee): application}, {term: "open"}, {assignee}, _Files())
-    # Columns: category, status, application_status at 7-9; submit_file at 12.
-    assert [(row[7], row[8], row[9], row[12]) for row in captured[0]] == [
-        ("non_prerequisite", "in_progress", "accepted", None),
-        ("prerequisite", "complete", "accepted", "required"),
-        ("prerequisite", "incomplete", None, "required"),
+    # Columns: category, status at 7-8; submit_file at 10.
+    assert [(row[7], row[8], row[10]) for row in captured[0]] == [
+        ("non_prerequisite", "in_progress", None),
+        ("prerequisite", "complete", "required"),
+        ("prerequisite", "incomplete", "required"),
     ]
+
+
+def test_duplicate_mentee_rows_keep_highest_status_then_newest(monkeypatch):
+    captured = []
+    monkeypatch.setattr(m.psycopg2.extras, "execute_batch", lambda cur, sql, rows, page_size=0: captured.append(rows) if "INSERT INTO applications" in sql else None)
+    cur = types.SimpleNamespace(execute=lambda *args: None, fetchall=lambda: [])
+    term, user = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1", "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2"
+    # The newer accepted row has the lower id, so the id tie-break cannot stand in for the date.
+    pending, newer, older = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c1", "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c2", "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3"
+    mentees = [
+        {"id": pending, "programTermId": term, "userId": user, "status": "pending", "updatedOn": "2025-06-01T00:00:00Z", "createdOn": "2025-01-01T00:00:00Z"},
+        {"id": newer, "programTermId": term, "userId": user, "status": "approved", "updatedOn": "2025-03-01T00:00:00Z", "tasksSubmitted": True},
+        {"id": older, "programTermId": term, "userId": user, "status": "approved", "updatedOn": "2025-02-01T00:00:00Z"},
+    ]
+    m.migrate_mentees(cur, mentees, {term: "open"}, {user})
+    # The accepted rows outrank the pending one, and the newer of them wins. Its missing
+    # created_on falls back on updated_on.
+    updated = m._parse_ts("2025-03-01T00:00:00Z")
+    assert captured[0] == [(newer, term, user, "mentee", "accepted", True, None, updated, updated)]
 
 
 def program_rows(monkeypatch, projects, resolved):

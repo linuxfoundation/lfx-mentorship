@@ -15,19 +15,24 @@ export type ProgramTermDisplayStatus = (typeof PROGRAM_TERM_DISPLAY_STATUSES)[nu
 
 /**
  * Where `now` falls against a term's application window. As in the backend
- * (`ProgramTerm.ApplicationWindow`), the window is compared by UTC calendar
- * day with both days inclusive, and a term missing either date has no window.
+ * (`ProgramTerm.ApplicationWindow`), only the UTC calendar date of each stored
+ * date counts: the window opens at 00:00 UTC on the start date and closes at
+ * the end of the close date in UTC−12, 12:00 UTC the next day, so the date
+ * lasts through its whole day everywhere. A term missing either date has no window.
  */
 type ApplicationWindow = 'unset' | 'upcoming' | 'open' | 'closed';
+
+/** How long after 00:00 UTC on a deadline date the deadline closes: the end of that date in UTC−12. */
+const DEADLINE_CLOSE_OFFSET_MS = 36 * 60 * 60 * 1000;
 
 function getApplicationWindow(term: ProgramTerm, now: Date): ApplicationWindow {
   const startMs = parseTime(term.applicationsStartAt);
   const closeMs = parseTime(term.applicationsCloseAt);
   if (startMs === null || closeMs === null) return 'unset';
 
-  const today = utcDay(now.getTime());
-  if (today < utcDay(startMs)) return 'upcoming';
-  if (today > utcDay(closeMs)) return 'closed';
+  const nowMs = now.getTime();
+  if (utcDay(nowMs) < utcDay(startMs)) return 'upcoming';
+  if (nowMs >= utcDay(closeMs) + DEADLINE_CLOSE_OFFSET_MS) return 'closed';
   return 'open';
 }
 

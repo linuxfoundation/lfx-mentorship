@@ -32,6 +32,13 @@ const (
 
 var lfidPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$`)
 
+// errNoLFAccount marks an invite by email that no LF account uses. A mentor
+// invite then becomes an email invitation; any other member is ineligible.
+var errNoLFAccount = errors.New("no LF account uses email")
+
+// errMentorRequestsClosed refuses a mentor request on a program whose mentor requests are not open.
+var errMentorRequestsClosed = fmt.Errorf("%w: this program is not accepting mentor requests", domain.ErrIneligible)
+
 // autheliaTokenPrefix marks input auth-service's Authelia backend resolves as a bearer token.
 const autheliaTokenPrefix = "authelia"
 
@@ -72,13 +79,13 @@ func (s *ProgramMemberService) assertActiveProgramAdmin(ctx context.Context, pro
 // to. A mentor's request is the mentor's to make or withdraw: an admin
 // approves, declines, or deletes it, so requested/pending → withdrawn and
 // withdrawn → requested are absent here and reachable only through
-// WithdrawMine and RequestMentorship. Declined and withdrawn have no admin
-// edge here, but inviting the mentor again through Create reopens them.
+// WithdrawMine and RequestMentorship. An invitation is the invitee's to accept,
+// through AcceptMineInvite or AcceptInvite, so an admin can only revoke it
+// (invited → declined). Declined and withdrawn have no admin edge here, but
+// inviting the mentor again through Create reopens them.
 var memberTransitions = map[models.ProgramMemberStatus]map[models.ProgramMemberStatus]bool{
 	models.ProgramMemberStatusInvited: {
-		models.ProgramMemberStatusApproved: true,
 		models.ProgramMemberStatusDeclined: true,
-		models.ProgramMemberStatusPending:  true,
 	},
 	models.ProgramMemberStatusRequested: {
 		models.ProgramMemberStatusApproved: true,
@@ -140,10 +147,11 @@ func (s *ProgramMemberService) ListMentorManagement(ctx context.Context, program
 	return s.repo.ListMentorManagement(ctx, programID, filter)
 }
 
-// Create validates input and adds a member to a program.
-// When member_type is "mentor" and no status is given, the member is created
-// with status "invited" and sent an invite token via the notifier. Inviting a
-// mentor whose invite is open, declined or withdrawn reuses their row.
+// Create validates input and adds a member to a program; the caller must be an
+// active Program Admin of it. A mentor is always created as "invited" and sent
+// an invite token via the notifier, and a Program Admin as "approved"; a status
+// in the input is rejected. Inviting a mentor whose invite is open, declined or
+// withdrawn reuses their row.
 func (s *ProgramMemberService) Create(ctx context.Context, programID string, input models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
 	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.Create")
 	defer span.End()
@@ -170,6 +178,15 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 	if !input.MemberType.IsValid() {
 		return nil, fmt.Errorf("%w: member_type must be program_admin or mentor", domain.ErrInvalidInput)
 	}
+	// The server sets the status: a mentor is invited and accepts for themselves,
+	// so a caller-chosen status would skip the mentor's consent.
+	if input.Status != nil {
+		return nil, fmt.Errorf("%w: status is set by the server", domain.ErrInvalidInput)
+	}
+
+	if err := s.assertActiveProgramAdmin(ctx, programID, input.ActorID); err != nil {
+		return nil, err
+	}
 
 	// FR-018 / FR-023: members may only be added to a published program.
 	prog, err := s.programRepo.GetByID(ctx, programID)
@@ -182,20 +199,26 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 	}
 
 	// Mentors are placed in 'invited' status and notified; program_admins are 'approved' immediately.
-	if input.Status == nil {
-		defaultStatus := models.ProgramMemberStatusApproved
-		if input.MemberType == models.MemberTypeMentor {
-			defaultStatus = models.ProgramMemberStatusInvited
-		}
-		input.Status = &defaultStatus
-	} else if !input.Status.IsValid() {
-		return nil, fmt.Errorf("%w: invalid member status %q", domain.ErrInvalidInput, *input.Status)
+	invite := input.MemberType == models.MemberTypeMentor
+	status := models.ProgramMemberStatusApproved
+	if invite {
+		status = models.ProgramMemberStatusInvited
 	}
+	input.Status = &status
 
 	if input.UserID == "" {
 		var user *models.User
 		if inviteeEmail != "" {
 			user, err = s.userByEmail(ctx, inviteeEmail)
+			// Someone with no LF account yet can still be invited to mentor: the invitation
+			// holds their address until they sign up and accept.
+			if invite && errors.Is(err, errNoLFAccount) {
+				m, err := s.inviteByEmail(ctx, programID, inviteeEmail, input.ActorID)
+				if err != nil {
+					span.RecordError(err)
+				}
+				return m, err
+			}
 		} else {
 			user, err = s.userByLFID(ctx, input.LFID)
 		}
@@ -205,11 +228,21 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 		}
 		input.UserID = user.ID
 	}
+	// An email invitation for an address that now has an LF account is superseded
+	// by the account invitation, but only once that invitation is written: a
+	// conflict or a write failure must leave the email invitation and its link.
+	supersedes := invite && inviteeEmail != ""
 
-	invite := input.MemberType == models.MemberTypeMentor && *input.Status == models.ProgramMemberStatusInvited
 	if invite {
-		if m, err := s.reinvite(ctx, programID, input.UserID, input.ActorID); m != nil || err != nil {
-			return m, err
+		m, err := s.reinvite(ctx, programID, input.UserID, input.ActorID)
+		if err != nil {
+			return nil, err
+		}
+		if m != nil {
+			if supersedes {
+				s.dropEmailInvite(ctx, programID, inviteeEmail)
+			}
+			return m, nil
 		}
 	}
 
@@ -220,9 +253,11 @@ func (s *ProgramMemberService) Create(ctx context.Context, programID string, inp
 		return nil, fmt.Errorf("create program member: %w", err)
 	}
 
-	// A mentor created as requested asked to join and must not be invited back.
 	if invite {
 		s.sendInvite(ctx, programID, input.UserID, input.ActorID)
+	}
+	if supersedes {
+		s.dropEmailInvite(ctx, programID, inviteeEmail)
 	}
 
 	return m, nil
@@ -270,13 +305,78 @@ func (s *ProgramMemberService) sendInvite(ctx context.Context, programID, userID
 	s.notifier.NotifyMentorInvited(ctx, programID, userID, inviterID, token)
 }
 
+// inviteByEmail invites address, which no LF account uses yet, to mentor the
+// program. The invitation is a mentor row with no user; inviting the address
+// again resends the email and reopens a declined invitation.
+func (s *ProgramMemberService) inviteByEmail(ctx context.Context, programID, address, inviterID string) (*models.ProgramMember, error) {
+	invited := models.ProgramMemberStatusInvited
+	existing, err := s.repo.FindEmailInvite(ctx, programID, address)
+	switch {
+	case err == nil:
+		m := existing
+		if existing.Status == nil || *existing.Status != models.ProgramMemberStatusInvited {
+			from := []models.ProgramMemberStatus{models.ProgramMemberStatusDeclined}
+			if m, err = s.repo.UpdateIfStatus(ctx, existing.ID, from, models.ProgramMemberUpdateInput{Status: &invited}); err != nil {
+				return nil, fmt.Errorf("re-invite by email: %w", err)
+			}
+		}
+		s.sendEmailInvite(ctx, programID, m.ID, emailOf(m), inviterID)
+		return m, nil
+	case !errors.Is(err, domain.ErrProgramMemberNotFound):
+		return nil, fmt.Errorf("lookup email invitation: %w", err)
+	}
+
+	m, err := s.repo.Create(ctx, programID, models.ProgramMemberCreateInput{
+		ID:         uuid.New().String(),
+		MemberType: models.MemberTypeMentor,
+		Status:     &invited,
+		Email:      &address,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create email invitation: %w", err)
+	}
+	s.sendEmailInvite(ctx, programID, m.ID, address, inviterID)
+	return m, nil
+}
+
+// sendEmailInvite emails an email invitation's link to address; a signing failure is not fatal to the caller.
+func (s *ProgramMemberService) sendEmailInvite(ctx context.Context, programID, memberID, address, inviterID string) {
+	if s.inviteSecret == "" || address == "" {
+		return
+	}
+	token, err := auth.GenerateEmailInviteToken(programID, memberID, s.inviteSecret)
+	if err != nil {
+		trace.SpanFromContext(ctx).RecordError(err)
+		return
+	}
+	s.notifier.NotifyMentorInvitedByEmail(ctx, programID, address, inviterID, token)
+}
+
+// dropEmailInvite deletes the program's email invitation for address once the
+// address belongs to an LF account that is invited by its account instead. A
+// failure only leaves a stale row, so it is recorded and not returned.
+func (s *ProgramMemberService) dropEmailInvite(ctx context.Context, programID, address string) {
+	stale, err := s.repo.FindEmailInvite(ctx, programID, address)
+	if errors.Is(err, domain.ErrProgramMemberNotFound) {
+		return
+	}
+	if err == nil {
+		// Deletes only while the row still has no user: the invitee may have
+		// claimed it since the lookup, and that membership must stay.
+		err = s.repo.DeleteEmailInvite(ctx, stale.ID)
+	}
+	if err != nil && !errors.Is(err, domain.ErrProgramMemberNotFound) {
+		trace.SpanFromContext(ctx).RecordError(fmt.Errorf("drop superseded email invitation: %w", err))
+	}
+}
+
 func (s *ProgramMemberService) userByEmail(ctx context.Context, email string) (*models.User, error) {
 	if s.directory == nil {
 		return nil, fmt.Errorf("%w: LF account lookup is not configured", domain.ErrUpstreamUnavailable)
 	}
 	username, err := s.directory.UsernameByEmail(ctx, email)
 	if errors.Is(err, domain.ErrAccountNotFound) {
-		return nil, fmt.Errorf("%w: no LF account uses email %q", domain.ErrIneligible, email)
+		return nil, fmt.Errorf("%w: %w %q", domain.ErrIneligible, errNoLFAccount, email)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("look up LF account by email: %w", err)
@@ -286,11 +386,17 @@ func (s *ProgramMemberService) userByEmail(ctx context.Context, email string) (*
 
 // userByLFID returns the Mentorship user for an LF account, creating it from the
 // account directory when the person has never signed in; sign-in upserts the same row.
-// Auth-service matches lfid case-sensitively, so a found account has the stored casing.
+// The lookup ignores letter case; auth-service does not, so it is asked for a found user's
+// stored spelling, then for the requested one if that differs: a legacy row may store a
+// spelling the account does not have. The stored spelling is kept either way.
 func (s *ProgramMemberService) userByLFID(ctx context.Context, lfid string) (*models.User, error) {
+	requested := lfid
 	user, err := s.users.GetByLFID(ctx, lfid)
 	if err != nil && !errors.Is(err, domain.ErrUserNotFound) {
 		return nil, fmt.Errorf("resolve lfid: %w", err)
+	}
+	if user != nil && user.LFID != nil {
+		lfid = *user.LFID
 	}
 	// An existing user's stored email is never overwritten; auth-service only fills a missing one.
 	if user != nil && ((user.Email != nil && strings.TrimSpace(*user.Email) != "") || s.directory == nil || !isLFID(lfid)) {
@@ -308,6 +414,9 @@ func (s *ProgramMemberService) userByLFID(ctx context.Context, lfid string) (*mo
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		email, err := s.directory.PrimaryEmail(gctx, lfid)
+		if errors.Is(err, domain.ErrAccountNotFound) && requested != lfid {
+			email, err = s.directory.PrimaryEmail(gctx, requested)
+		}
 		input.Email = &email
 		return err
 	})
@@ -482,6 +591,11 @@ func (s *ProgramMemberService) ListMine(ctx context.Context, userID string, filt
 // existing row is a conflict: a declined request cannot be re-requested,
 // matching the applications rule (FR-030).
 //
+// A new request and a reopened one are both refused with ErrIneligible unless
+// the program's mentor requests are open (#505): its Program Admin accepts them
+// and it has a term that has not ended. An existing row is still a conflict, so
+// an invited or requested mentor keeps that answer.
+//
 // No invite email is sent: the caller asked to join and needs no invitation.
 // The program's active admins are told about the request instead.
 func (s *ProgramMemberService) RequestMentorship(ctx context.Context, programID string, user models.UserPrincipal) (*models.ProgramMember, error) {
@@ -525,6 +639,9 @@ func (s *ProgramMemberService) RequestMentorship(ctx context.Context, programID 
 	existing, err := s.repo.FindByProgramUserAndType(ctx, programID, user.UserID, models.MemberTypeMentor)
 	switch {
 	case errors.Is(err, domain.ErrProgramMemberNotFound):
+		if !prog.MentorRequestsOpen {
+			return nil, errMentorRequestsClosed
+		}
 		m, err := s.repo.Create(ctx, programID, models.ProgramMemberCreateInput{
 			ID:         uuid.New().String(),
 			UserID:     user.UserID,
@@ -550,6 +667,9 @@ func (s *ProgramMemberService) RequestMentorship(ctx context.Context, programID 
 			current = *existing.Status
 		}
 		return nil, fmt.Errorf("%w: a mentor membership for this program is already %q", domain.ErrConflict, current)
+	}
+	if !prog.MentorRequestsOpen {
+		return nil, errMentorRequestsClosed
 	}
 
 	m, err := s.repo.UpdateIfStatus(ctx, existing.ID, []models.ProgramMemberStatus{models.ProgramMemberStatusWithdrawn}, models.ProgramMemberUpdateInput{Status: &requested, Email: email})
@@ -695,6 +815,18 @@ func (s *ProgramMemberService) Update(ctx context.Context, programID, id string,
 	if current.ProgramID != programID {
 		return nil, domain.ErrProgramMemberNotFound
 	}
+	// An email invitation has no user to approve: only its invitee can accept it,
+	// so an admin may only revoke it. Its address is what the signed link was sent
+	// to and what accept checks ownership of, so it cannot be changed either: to
+	// invite another address, revoke this invitation and invite that one.
+	if current.UserID == "" {
+		if input.Email != nil {
+			return nil, fmt.Errorf("%w: the address of an invitation sent by email cannot be changed; revoke it and invite the new address", domain.ErrInvalidStateTransition)
+		}
+		if input.Status != nil && *input.Status != models.ProgramMemberStatusDeclined {
+			return nil, fmt.Errorf("%w: an invitation sent by email can only be revoked", domain.ErrInvalidStateTransition)
+		}
+	}
 
 	if input.Status == nil {
 		m, err := s.repo.Update(ctx, id, input)
@@ -723,18 +855,66 @@ func (s *ProgramMemberService) Update(ctx context.Context, programID, id string,
 	if currentStatus == models.ProgramMemberStatusRequested && *input.Status == models.ProgramMemberStatusDeclined {
 		s.notifier.NotifyMentorDeclined(ctx, current.ProgramID, current.UserID)
 	}
+	if current.MemberType == models.MemberTypeMentor &&
+		currentStatus == models.ProgramMemberStatusRequested &&
+		*input.Status == models.ProgramMemberStatusApproved {
+		s.notifier.NotifyMentorApproved(ctx, current.ProgramID, current.UserID)
+	}
 	return m, nil
 }
 
-// AcceptInvite validates a mentor invite token and transitions the member to active.
-func (s *ProgramMemberService) AcceptInvite(ctx context.Context, token, actorID string) (*models.ProgramMember, error) {
-	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.AcceptInvite")
+// GetInvite returns the program an open mentor invitation is for. It makes the
+// same checks as AcceptInvite and DeclineInvite and changes nothing: a bad or
+// answered invitation is a 400, and one that is not the caller's a 403.
+func (s *ProgramMemberService) GetInvite(ctx context.Context, token string, actor models.UserPrincipal) (*models.MentorInvite, error) {
+	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.GetInvite")
 	defer span.End()
 
-	programID, userID, err := auth.ValidateInviteToken(token, s.inviteSecret)
+	claims, err := auth.ParseInviteToken(token, s.inviteSecret)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", domain.ErrInvalidInput, err.Error())
 	}
+	span.SetAttributes(attribute.String("program.id", claims.ProgramID))
+
+	if claims.MemberID != "" {
+		_, err = s.openEmailInvite(ctx, claims, actor)
+	} else if actor.UserID == "" || actor.UserID != claims.UserID {
+		err = fmt.Errorf("%w: invite belongs to a different user", domain.ErrForbidden)
+	} else {
+		_, err = s.findInvitedMentor(ctx, claims.ProgramID, claims.UserID)
+	}
+	if err != nil {
+		span.RecordError(err)
+		return nil, err
+	}
+
+	prog, err := s.programRepo.GetByID(ctx, claims.ProgramID)
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("get program: %w", err)
+	}
+	return &models.MentorInvite{ProgramID: prog.ID, ProgramName: prog.Name}, nil
+}
+
+// AcceptInvite validates a mentor invite token and transitions the member to
+// approved. A token for an email invitation makes the caller the mentor, once
+// the invited address is shown to belong to the caller's LF account.
+func (s *ProgramMemberService) AcceptInvite(ctx context.Context, token string, actor models.UserPrincipal) (*models.ProgramMember, error) {
+	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.AcceptInvite")
+	defer span.End()
+
+	claims, err := auth.ParseInviteToken(token, s.inviteSecret)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", domain.ErrInvalidInput, err.Error())
+	}
+	if claims.MemberID != "" {
+		m, err := s.acceptEmailInvite(ctx, claims, actor)
+		if err != nil {
+			span.RecordError(err)
+		}
+		return m, err
+	}
+	programID, userID, actorID := claims.ProgramID, claims.UserID, actor.UserID
 	if actorID == "" || actorID != userID {
 		return nil, fmt.Errorf("%w: invite belongs to a different user", domain.ErrForbidden)
 	}
@@ -761,15 +941,24 @@ func (s *ProgramMemberService) AcceptInvite(ctx context.Context, token, actorID 
 	return m, nil
 }
 
-// DeclineInvite validates a mentor invite token and transitions the member to declined.
-func (s *ProgramMemberService) DeclineInvite(ctx context.Context, token, actorID string) error {
+// DeclineInvite validates a mentor invite token and transitions the member to
+// declined. An email invitation is declined only by the owner of its address.
+func (s *ProgramMemberService) DeclineInvite(ctx context.Context, token string, actor models.UserPrincipal) error {
 	ctx, span := programMemberSvcTracer.Start(ctx, "ProgramMemberService.DeclineInvite")
 	defer span.End()
 
-	programID, userID, err := auth.ValidateInviteToken(token, s.inviteSecret)
+	claims, err := auth.ParseInviteToken(token, s.inviteSecret)
 	if err != nil {
 		return fmt.Errorf("%w: %s", domain.ErrInvalidInput, err.Error())
 	}
+	if claims.MemberID != "" {
+		if err := s.declineEmailInvite(ctx, claims, actor); err != nil {
+			span.RecordError(err)
+			return err
+		}
+		return nil
+	}
+	programID, userID, actorID := claims.ProgramID, claims.UserID, actor.UserID
 	if actorID == "" || actorID != userID {
 		return fmt.Errorf("%w: invite belongs to a different user", domain.ErrForbidden)
 	}
@@ -791,6 +980,80 @@ func (s *ProgramMemberService) DeclineInvite(ctx context.Context, token, actorID
 		return fmt.Errorf("decline invite: %w", err)
 	}
 	s.notifier.NotifyAdminMentorDeclined(ctx, programID, userID)
+	return nil
+}
+
+// acceptEmailInvite approves the caller as a mentor from an open email invitation.
+func (s *ProgramMemberService) acceptEmailInvite(ctx context.Context, claims *auth.InviteClaims, actor models.UserPrincipal) (*models.ProgramMember, error) {
+	invite, err := s.openEmailInvite(ctx, claims, actor)
+	if err != nil {
+		return nil, err
+	}
+	prog, err := s.programRepo.GetByID(ctx, invite.ProgramID)
+	if err != nil {
+		return nil, fmt.Errorf("get program: %w", err)
+	}
+	if prog.Status != models.ProgramStatusPublished {
+		return nil, fmt.Errorf("%w: program is not published", domain.ErrConflict)
+	}
+	m, err := s.repo.ClaimEmailInvite(ctx, invite.ID, actor.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("accept email invite: %w", err)
+	}
+	s.notifier.NotifyAdminMentorAccepted(ctx, invite.ProgramID, actor.UserID)
+	return m, nil
+}
+
+// declineEmailInvite moves an open email invitation to declined.
+func (s *ProgramMemberService) declineEmailInvite(ctx context.Context, claims *auth.InviteClaims, actor models.UserPrincipal) error {
+	invite, err := s.openEmailInvite(ctx, claims, actor)
+	if err != nil {
+		return err
+	}
+	declined := models.ProgramMemberStatusDeclined
+	if _, err := s.repo.UpdateIfStatus(ctx, invite.ID, []models.ProgramMemberStatus{models.ProgramMemberStatusInvited}, models.ProgramMemberUpdateInput{Status: &declined}); err != nil {
+		return fmt.Errorf("decline email invite: %w", err)
+	}
+	s.notifier.NotifyAdminMentorDeclined(ctx, invite.ProgramID, actor.UserID)
+	return nil
+}
+
+// openEmailInvite returns the open email invitation the token names, once the
+// invited address is shown to belong to the caller. A row that is gone, already
+// answered or no longer the token's is a 400, as for a user invite; an address
+// the caller's LF account does not use is a 403.
+func (s *ProgramMemberService) openEmailInvite(ctx context.Context, claims *auth.InviteClaims, actor models.UserPrincipal) (*models.ProgramMember, error) {
+	if actor.UserID == "" || actor.LFID == "" {
+		return nil, fmt.Errorf("%w: caller identity is required", domain.ErrForbidden)
+	}
+	invite, err := s.repo.GetByID(ctx, claims.MemberID)
+	if err != nil && !errors.Is(err, domain.ErrProgramMemberNotFound) {
+		return nil, fmt.Errorf("lookup email invitation: %w", err)
+	}
+	if invite == nil || invite.ProgramID != claims.ProgramID || invite.UserID != "" ||
+		invite.MemberType != models.MemberTypeMentor || invite.Status == nil ||
+		*invite.Status != models.ProgramMemberStatusInvited || emailOf(invite) == "" {
+		return nil, fmt.Errorf("%w: no pending invite found for this invitation", domain.ErrInvalidInput)
+	}
+	if err := s.assertOwnsEmail(ctx, *invite.Email, actor.LFID); err != nil {
+		return nil, err
+	}
+	return invite, nil
+}
+
+// assertOwnsEmail checks with auth-service that address is a verified email of
+// the LF account lfid; users.email is self-editable, so it cannot say.
+func (s *ProgramMemberService) assertOwnsEmail(ctx context.Context, address, lfid string) error {
+	if s.directory == nil {
+		return fmt.Errorf("%w: LF account lookup is not configured", domain.ErrUpstreamUnavailable)
+	}
+	username, err := s.directory.UsernameByEmail(ctx, address)
+	if errors.Is(err, domain.ErrAccountNotFound) || (err == nil && !strings.EqualFold(username, lfid)) {
+		return fmt.Errorf("%w: the invitation was sent to an email address this LF account does not use", domain.ErrForbidden)
+	}
+	if err != nil {
+		return fmt.Errorf("look up LF account by email: %w", err)
+	}
 	return nil
 }
 
@@ -830,4 +1093,12 @@ func (s *ProgramMemberService) Delete(ctx context.Context, programID, id, actorI
 		return fmt.Errorf("delete program member: %w", err)
 	}
 	return nil
+}
+
+// emailOf is the member row's email, or "" when it has none.
+func emailOf(m *models.ProgramMember) string {
+	if m.Email == nil {
+		return ""
+	}
+	return *m.Email
 }

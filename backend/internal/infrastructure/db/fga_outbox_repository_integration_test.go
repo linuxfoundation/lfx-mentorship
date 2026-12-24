@@ -41,7 +41,7 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	if err := pool.Ping(context.Background()); err != nil {
 		t.Fatalf("ping test database: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), "TRUNCATE tasks, applications, program_members, program_skills, program_terms, programs, users, fga_outbox, index_outbox RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := pool.Exec(context.Background(), "TRUNCATE tasks, applications, program_members, program_skills, program_terms, programs, users, fga_outbox, index_outbox, audit_outbox, audit_resource_revisions, audit_program_refreshes RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("reset integration tables: %v", err)
 	}
 	return pool
@@ -484,122 +484,6 @@ func TestProgramIndexIntegration_RefreshesPublicStats(t *testing.T) {
 	}
 	if document.Stats.Mentors != 1 || document.Stats.Mentees != 1 || document.Stats.Graduated != 1 {
 		t.Fatalf("program stats = %+v; want mentors=1 mentees=1 graduated=1", document.Stats)
-	}
-}
-
-func TestApplicationRepositoryIntegration_UpdateRefreshesTaskStateAndIndex(t *testing.T) {
-	pool := integrationPool(t)
-	fixture := seedIntegrationFixture(t, pool)
-	ctx := domain.ContextWithIndexHeaders(context.Background(), map[string]string{"authorization": "Bearer fixture"})
-
-	applicationID := "00000000-0000-0000-0000-000000000080"
-	application, err := NewApplicationRepository(pool).Create(ctx, fixture.OpenTerm, models.ApplicationCreateInput{
-		ID:     applicationID,
-		UserID: fixture.UserID,
-		Role:   models.ApplicationRoleMentee,
-		Status: models.ApplicationStatusPending,
-	})
-	if err != nil {
-		t.Fatalf("create application: %v", err)
-	}
-
-	taskID := "00000000-0000-0000-0000-000000000081"
-	name := "Status follower"
-	category := models.TaskCategoryPrerequisite
-	programTermID := fixture.OpenTerm
-	if _, err := NewTaskRepository(pool).Create(ctx, application.ID, models.TaskCreateInput{
-		ID:            taskID,
-		ProgramTermID: &programTermID,
-		AssigneeID:    fixture.UserID,
-		Name:          &name,
-		Category:      &category,
-		Status:        models.TaskStatusIncomplete,
-	}); err != nil {
-		t.Fatalf("create task: %v", err)
-	}
-
-	accepted := models.ApplicationStatusAccepted
-	if _, err := NewApplicationRepository(pool).Update(ctx, application.ID, models.ApplicationUpdateInput{Status: &accepted}); err != nil {
-		t.Fatalf("update application: %v", err)
-	}
-
-	var taskApplicationStatus models.ApplicationStatus
-	if err := pool.QueryRow(ctx, `SELECT application_status FROM tasks WHERE id = $1`, taskID).Scan(&taskApplicationStatus); err != nil {
-		t.Fatalf("read task application_status: %v", err)
-	}
-	if taskApplicationStatus != models.ApplicationStatusAccepted {
-		t.Fatalf("task application_status=%q; want %q", taskApplicationStatus, models.ApplicationStatusAccepted)
-	}
-
-	var action string
-	if err := pool.QueryRow(ctx, `SELECT action FROM index_outbox WHERE object_type = 'mentorship_task' AND object_uid = $1`, taskID).Scan(&action); err != nil {
-		t.Fatalf("read task index action: %v", err)
-	}
-	if action != "updated" {
-		t.Fatalf("task index action=%q; want updated", action)
-	}
-}
-
-func TestApplicationTaskIntegration_CreateSnapshotsCanonicalLifecycleState(t *testing.T) {
-	pool := integrationPool(t)
-	fixture := seedIntegrationFixture(t, pool)
-	ctx := domain.ContextWithIndexHeaders(context.Background(), map[string]string{"authorization": "Bearer fixture"})
-
-	application, err := NewApplicationRepository(pool).Create(ctx, fixture.OpenTerm, models.ApplicationCreateInput{
-		ID:     "00000000-0000-0000-0000-000000000082",
-		UserID: fixture.UserID,
-		Role:   models.ApplicationRoleMentee,
-		Status: models.ApplicationStatusPending,
-	})
-	if err != nil {
-		t.Fatalf("create application: %v", err)
-	}
-	if application.ProgramTermStatus == nil || *application.ProgramTermStatus != models.ProgramTermStatusOpen {
-		t.Fatalf("application program_term_status=%v; want open", application.ProgramTermStatus)
-	}
-	accepted := models.ApplicationStatusAccepted
-	if _, err := NewApplicationRepository(pool).Update(ctx, application.ID, models.ApplicationUpdateInput{Status: &accepted}); err != nil {
-		t.Fatalf("accept application: %v", err)
-	}
-
-	taskID := "00000000-0000-0000-0000-000000000083"
-	name := "Created after acceptance"
-	programTermID := fixture.OpenTerm
-	task, err := NewTaskRepository(pool).Create(ctx, application.ID, models.TaskCreateInput{
-		ID:            taskID,
-		ProgramTermID: &programTermID,
-		AssigneeID:    fixture.UserID,
-		Name:          &name,
-		Status:        models.TaskStatusIncomplete,
-	})
-	if err != nil {
-		t.Fatalf("create task: %v", err)
-	}
-	if task.ApplicationStatus == nil || *task.ApplicationStatus != models.ApplicationStatusAccepted || task.ProgramTermStatus == nil || *task.ProgramTermStatus != models.ProgramTermStatusOpen {
-		t.Fatalf("task lifecycle=%v/%v; want accepted/open", task.ApplicationStatus, task.ProgramTermStatus)
-	}
-
-	type lifecycle struct {
-		ApplicationStatus models.ApplicationStatus `json:"application_status"`
-		ProgramTermStatus models.ProgramTermStatus `json:"program_term_status"`
-	}
-	snapshot := func(objectType, objectID string) lifecycle {
-		t.Helper()
-		var data []byte
-		if err := pool.QueryRow(ctx, `SELECT data FROM index_outbox WHERE object_type = $1 AND object_uid = $2`, objectType, objectID).Scan(&data); err != nil {
-			t.Fatalf("read %s index snapshot: %v", objectType, err)
-		}
-		var document lifecycle
-		if err := json.Unmarshal(data, &document); err != nil {
-			t.Fatalf("decode %s index snapshot: %v", objectType, err)
-		}
-		return document
-	}
-	if got := snapshot("mentorship_application", application.ID); got.ProgramTermStatus != models.ProgramTermStatusOpen {
-		t.Fatalf("application snapshot program_term_status=%q; want open", got.ProgramTermStatus)
-	}
-	if got := snapshot("mentorship_task", taskID); got.ApplicationStatus != models.ApplicationStatusAccepted || got.ProgramTermStatus != models.ProgramTermStatusOpen {
-		t.Fatalf("task snapshot lifecycle=%+v; want accepted/open", got)
 	}
 }
 

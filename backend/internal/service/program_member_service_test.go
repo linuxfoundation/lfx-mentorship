@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
@@ -25,16 +26,32 @@ func newMemberSvc(memberRepo *stubMemberRepo, progRepo *stubProgRepo, notifier *
 	return service.NewProgramMemberService(memberRepo, progRepo, &stubLFIDUsers{ids: map[string]string{"mentor-lfid": "mentor-1"}}, nil, notifier, "test-secret")
 }
 
+// testActorID is the active Program Admin createAsAdmin acts as.
+const testActorID = "admin-1"
+
+// createAsAdmin adds a member to prog-1 as an active Program Admin, the only
+// caller Create accepts. An ActorID already on the input is kept.
+func createAsAdmin(svc *service.ProgramMemberService, input models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
+	if input.ActorID == "" {
+		input.ActorID = testActorID
+	}
+	return svc.Create(context.Background(), "prog-1", input)
+}
+
 type stubLFIDUsers struct {
 	stubUserRepository
 	ids    map[string]string
 	emails map[string]string
 }
 
+// GetByLFID matches ignoring letter case and returns the stored spelling, as the repository does.
 func (s *stubLFIDUsers) GetByLFID(_ context.Context, lfid string) (*models.User, error) {
-	if id, ok := s.ids[lfid]; ok {
-		u := &models.User{ID: id, LFID: &lfid}
-		if e, ok := s.emails[lfid]; ok {
+	for stored, id := range s.ids {
+		if !strings.EqualFold(stored, lfid) {
+			continue
+		}
+		u := &models.User{ID: id, LFID: &stored}
+		if e, ok := s.emails[stored]; ok {
 			u.Email = &e
 		}
 		return u, nil
@@ -51,7 +68,7 @@ func TestProgramMemberService_Create_ResolvesLFID(t *testing.T) {
 		},
 	}
 	n := &stubNotifier{}
-	_, err := newMemberSvc(memberRepo, publishedProgRepo(), n).Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{LFID: " mentor-lfid ", MemberType: models.MemberTypeMentor})
+	_, err := createAsAdmin(newMemberSvc(memberRepo, publishedProgRepo(), n), models.ProgramMemberCreateInput{LFID: " mentor-lfid ", MemberType: models.MemberTypeMentor})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -79,7 +96,7 @@ func TestProgramMemberService_Create_LFIDErrors(t *testing.T) {
 				return &models.ProgramMember{}, nil
 			},
 		}
-		_, err := newMemberSvc(memberRepo, publishedProgRepo(), &stubNotifier{}).Create(context.Background(), "prog-1", tc.input)
+		_, err := createAsAdmin(newMemberSvc(memberRepo, publishedProgRepo(), &stubNotifier{}), tc.input)
 		if !errors.Is(err, tc.want) || created {
 			t.Errorf("%s: err = %v, created = %v; want %v and no row", name, err, created, tc.want)
 		}
@@ -95,7 +112,7 @@ func TestProgramMemberService_Create_NonPublishedProgram(t *testing.T) {
 		},
 	}
 	svc := newMemberSvc(&stubMemberRepo{}, progRepo, &stubNotifier{})
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
+	_, err := createAsAdmin(svc, models.ProgramMemberCreateInput{
 		UserID:     "user-1",
 		MemberType: "mentor",
 	})
@@ -111,7 +128,7 @@ func TestProgramMemberService_Create_InvalidMemberType(t *testing.T) {
 		},
 	}
 	svc := newMemberSvc(&stubMemberRepo{}, progRepo, &stubNotifier{})
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
+	_, err := createAsAdmin(svc, models.ProgramMemberCreateInput{
 		UserID:     "user-1",
 		MemberType: "unknown_role",
 	})
@@ -120,21 +137,84 @@ func TestProgramMemberService_Create_InvalidMemberType(t *testing.T) {
 	}
 }
 
-func TestProgramMemberService_Create_InvalidStatus(t *testing.T) {
-	progRepo := &stubProgRepo{
-		getByID: func(_ context.Context, _ string) (*models.Program, error) {
-			return &models.Program{Status: models.ProgramStatusPublished}, nil
-		},
+// The server sets a new member's status, so a mentor cannot be made approved,
+// or requested without asking, by whoever adds them.
+func TestProgramMemberService_Create_RejectsStatus(t *testing.T) {
+	for _, tc := range []struct {
+		memberType models.MemberType
+		status     models.ProgramMemberStatus
+	}{
+		{models.MemberTypeMentor, models.ProgramMemberStatusApproved},
+		{models.MemberTypeMentor, models.ProgramMemberStatusInvited},
+		{models.MemberTypeMentor, models.ProgramMemberStatusRequested},
+		{models.MemberTypeMentor, "teleported"},
+		{models.MemberTypeProgramAdmin, models.ProgramMemberStatusApproved},
+	} {
+		t.Run(string(tc.memberType)+"/"+string(tc.status), func(t *testing.T) {
+			memberRepo := &stubMemberRepo{
+				create: func(context.Context, string, models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
+					t.Fatal("a create with a status must not insert a row")
+					return nil, nil
+				},
+			}
+			n := &stubNotifier{}
+			_, err := createAsAdmin(newMemberSvc(memberRepo, publishedProgRepo(), n), models.ProgramMemberCreateInput{
+				UserID:     "user-1",
+				MemberType: tc.memberType,
+				Status:     memberStatus(tc.status),
+			})
+			if !errors.Is(err, domain.ErrInvalidInput) || n.mentorInvitedCalls != 0 {
+				t.Errorf("err = %v, invites = %d; want ErrInvalidInput and no email", err, n.mentorInvitedCalls)
+			}
+		})
 	}
-	svc := newMemberSvc(&stubMemberRepo{}, progRepo, &stubNotifier{})
-	bad := models.ProgramMemberStatus("teleported")
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
-		UserID:     "user-1",
-		MemberType: models.MemberTypeMentor,
-		Status:     &bad,
-	})
-	if !errors.Is(err, domain.ErrInvalidInput) {
-		t.Errorf("expected ErrInvalidInput for invalid status, got %v", err)
+}
+
+func TestProgramMemberService_Create_RequiresActiveProgramAdmin(t *testing.T) {
+	lookupFailed := errors.New("db down")
+	for name, tc := range map[string]struct {
+		actorID  string
+		findErr  error
+		want     error
+		wantCall bool
+	}{
+		"no actor":      {actorID: "", want: domain.ErrForbidden},
+		"not an admin":  {actorID: "user-2", findErr: domain.ErrProgramMemberNotFound, want: domain.ErrForbidden, wantCall: true},
+		"lookup failed": {actorID: "user-2", findErr: lookupFailed, want: lookupFailed, wantCall: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var looked bool
+			memberRepo := &stubMemberRepo{
+				findActiveAdmin: func(_ context.Context, programID, userID string) (*models.ProgramMember, error) {
+					looked = true
+					if programID != "prog-1" || userID != tc.actorID {
+						t.Errorf("admin lookup for (%q, %q); want (prog-1, %q)", programID, userID, tc.actorID)
+					}
+					return nil, tc.findErr
+				},
+				create: func(context.Context, string, models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
+					t.Fatal("a caller who is not an active Program Admin must not insert a row")
+					return nil, nil
+				},
+			}
+			n := &stubNotifier{}
+			for _, memberType := range []models.MemberType{models.MemberTypeMentor, models.MemberTypeProgramAdmin} {
+				_, err := newMemberSvc(memberRepo, publishedProgRepo(), n).Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
+					UserID:     "user-2",
+					MemberType: memberType,
+					ActorID:    tc.actorID,
+				})
+				if !errors.Is(err, tc.want) {
+					t.Errorf("%s: err = %v; want %v", memberType, err, tc.want)
+				}
+			}
+			if looked != tc.wantCall {
+				t.Errorf("admin lookup called = %v; want %v", looked, tc.wantCall)
+			}
+			if n.mentorInvitedCalls != 0 {
+				t.Errorf("NotifyMentorInvited called %d times; want 0", n.mentorInvitedCalls)
+			}
+		})
 	}
 }
 
@@ -145,7 +225,7 @@ func TestProgramMemberService_Create_MissingUserID(t *testing.T) {
 		},
 	}
 	svc := newMemberSvc(&stubMemberRepo{}, progRepo, &stubNotifier{})
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
+	_, err := createAsAdmin(svc, models.ProgramMemberCreateInput{
 		MemberType: "mentor",
 	})
 	if !errors.Is(err, domain.ErrInvalidInput) {
@@ -170,7 +250,7 @@ func TestProgramMemberService_Create_Mentor_SetsInvitedStatus(t *testing.T) {
 	}
 	n := &stubNotifier{}
 	svc := newMemberSvc(memberRepo, progRepo, n)
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
+	_, err := createAsAdmin(svc, models.ProgramMemberCreateInput{
 		UserID:     "mentor-1",
 		MemberType: "mentor",
 		ActorID:    "admin-1",
@@ -212,7 +292,7 @@ func TestProgramMemberService_Create_ReinvitesExistingMentor(t *testing.T) {
 			},
 		}
 		n := &stubNotifier{}
-		m, err := newMemberSvc(memberRepo, publishedProgRepo(), n).Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{UserID: "mentor-1", MemberType: models.MemberTypeMentor, ActorID: "admin-1"})
+		m, err := createAsAdmin(newMemberSvc(memberRepo, publishedProgRepo(), n), models.ProgramMemberCreateInput{UserID: "mentor-1", MemberType: models.MemberTypeMentor, ActorID: "admin-1"})
 		if reinvitable {
 			if err != nil || m.ID != "member-1" || updatedTo != models.ProgramMemberStatusInvited || !slices.Equal(n.mentorInviters, []string{"admin-1"}) {
 				t.Errorf("%s: err = %v, row = %v, status = %q, inviters = %v; want the row back to invited and one email from admin-1", status, err, m, updatedTo, n.mentorInviters)
@@ -265,7 +345,7 @@ func TestProgramMemberService_Create_ReinviteErrors(t *testing.T) {
 			},
 		}
 		n := &stubNotifier{}
-		_, err := newMemberSvc(memberRepo, publishedProgRepo(), n).Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{UserID: "mentor-1", MemberType: models.MemberTypeMentor})
+		_, err := createAsAdmin(newMemberSvc(memberRepo, publishedProgRepo(), n), models.ProgramMemberCreateInput{UserID: "mentor-1", MemberType: models.MemberTypeMentor})
 		if !errors.Is(err, tc.want) || n.mentorInvitedCalls != 0 {
 			t.Errorf("%s: err = %v, invites = %d; want %v and no email", name, err, n.mentorInvitedCalls, tc.want)
 		}
@@ -288,7 +368,7 @@ func TestProgramMemberService_Create_ProgramAdmin_SetsApprovedStatus(t *testing.
 		},
 	}
 	svc := newMemberSvc(memberRepo, progRepo, &stubNotifier{})
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
+	_, err := createAsAdmin(svc, models.ProgramMemberCreateInput{
 		UserID:     "admin-1",
 		MemberType: "program_admin",
 	})
@@ -302,22 +382,34 @@ func TestProgramMemberService_Create_ProgramAdmin_SetsApprovedStatus(t *testing.
 
 // ── Update ────────────────────────────────────────────────────────────────────
 
-func TestProgramMemberService_Update_ValidTransition_InvitedToApproved(t *testing.T) {
-	invited := models.ProgramMemberStatusInvited
-	approved := models.ProgramMemberStatusApproved
-	memberRepo := &stubMemberRepo{
-		findByProgramUser: func(_ context.Context, _, _ string) (*models.ProgramMember, error) {
-			return &models.ProgramMember{MemberType: models.MemberTypeProgramAdmin, Status: &approved}, nil
-		},
-		getByID: func(_ context.Context, id string) (*models.ProgramMember, error) {
-			return &models.ProgramMember{ID: id, ProgramID: "prog-1", UserID: "u1", Status: &invited}, nil
-		},
-	}
-	svc := newMemberSvc(memberRepo, &stubProgRepo{}, &stubNotifier{})
-	next := models.ProgramMemberStatusApproved
-	_, err := svc.Update(context.Background(), "prog-1", "member-1", models.ProgramMemberUpdateInput{Status: &next}, "admin-1")
-	if err != nil {
-		t.Errorf("invited→approved should be valid, got %v", err)
+// Only the invitee accepts an invitation: an admin can revoke it but not move
+// it on, or approving an invited user would make them a mentor without consent.
+func TestProgramMemberService_Update_AdminCanOnlyRevokeInvite(t *testing.T) {
+	for next, allowed := range map[models.ProgramMemberStatus]bool{
+		models.ProgramMemberStatusDeclined: true,
+		models.ProgramMemberStatusApproved: false,
+		models.ProgramMemberStatusPending:  false,
+	} {
+		t.Run(string(next), func(t *testing.T) {
+			var written bool
+			memberRepo := &stubMemberRepo{
+				getByID: func(_ context.Context, id string) (*models.ProgramMember, error) {
+					return &models.ProgramMember{ID: id, ProgramID: "prog-1", UserID: "u1", Status: memberStatus(models.ProgramMemberStatusInvited)}, nil
+				},
+				updateIfStatus: func(_ context.Context, id string, _ []models.ProgramMemberStatus, in models.ProgramMemberUpdateInput) (*models.ProgramMember, error) {
+					written = true
+					return &models.ProgramMember{ID: id, Status: in.Status}, nil
+				},
+			}
+			svc := newMemberSvc(memberRepo, &stubProgRepo{}, &stubNotifier{})
+			_, err := svc.Update(context.Background(), "prog-1", "member-1", models.ProgramMemberUpdateInput{Status: memberStatus(next)}, "admin-1")
+			if allowed && (err != nil || !written) {
+				t.Errorf("invited→%s: err = %v, written = %v; want the revoke written", next, err, written)
+			}
+			if !allowed && (!errors.Is(err, domain.ErrInvalidStateTransition) || written) {
+				t.Errorf("invited→%s: err = %v, written = %v; want ErrInvalidStateTransition and no write", next, err, written)
+			}
+		})
 	}
 }
 
@@ -434,6 +526,45 @@ func TestProgramMemberService_Update_Decline_NotifiesMentor(t *testing.T) {
 			if n.mentorDeclinedCalls != tt.wantCalls {
 				t.Errorf("NotifyMentorDeclined called %d times; want %d", n.mentorDeclinedCalls, tt.wantCalls)
 			}
+			if n.mentorApprovedCalls != 0 {
+				t.Errorf("NotifyMentorApproved called %d times; want 0", n.mentorApprovedCalls)
+			}
+		})
+	}
+}
+
+func TestProgramMemberService_Update_Approve_NotifiesMentor(t *testing.T) {
+	tests := []struct {
+		name       string
+		memberType models.MemberType
+		from       models.ProgramMemberStatus
+		wantCalls  int
+	}{
+		{name: "mentor requested to approved", memberType: models.MemberTypeMentor, from: models.ProgramMemberStatusRequested, wantCalls: 1},
+		{name: "mentor pending to approved sends zero emails", memberType: models.MemberTypeMentor, from: models.ProgramMemberStatusPending, wantCalls: 0},
+		{name: "non-mentor requested to approved sends zero emails", memberType: models.MemberTypeProgramAdmin, from: models.ProgramMemberStatusRequested, wantCalls: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			from := tt.from
+			memberType := tt.memberType
+			n := &stubNotifier{}
+			memberRepo := &stubMemberRepo{
+				getByID: func(_ context.Context, id string) (*models.ProgramMember, error) {
+					return &models.ProgramMember{ID: id, ProgramID: "prog-1", UserID: "mentor-1", MemberType: memberType, Status: &from}, nil
+				},
+			}
+			svc := newMemberSvc(memberRepo, &stubProgRepo{}, n)
+			next := models.ProgramMemberStatusApproved
+			if _, err := svc.Update(context.Background(), "prog-1", "member-1", models.ProgramMemberUpdateInput{Status: &next}, "admin-1"); err != nil {
+				t.Fatalf("%s→approved should be valid: %v", from, err)
+			}
+			if n.mentorApprovedCalls != tt.wantCalls {
+				t.Errorf("NotifyMentorApproved called %d times; want %d", n.mentorApprovedCalls, tt.wantCalls)
+			}
+			if n.mentorDeclinedCalls != 0 {
+				t.Errorf("NotifyMentorDeclined called %d times; want 0", n.mentorDeclinedCalls)
+			}
 		})
 	}
 }
@@ -442,7 +573,7 @@ func TestProgramMemberService_Update_Decline_NotifiesMentor(t *testing.T) {
 
 func TestProgramMemberService_AcceptInvite_InvalidToken(t *testing.T) {
 	svc := newMemberSvc(&stubMemberRepo{}, &stubProgRepo{}, &stubNotifier{})
-	_, err := svc.AcceptInvite(context.Background(), "not-a-valid-token", "user-1")
+	_, err := svc.AcceptInvite(context.Background(), "not-a-valid-token", models.UserPrincipal{UserID: "user-1"})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Errorf("expected ErrInvalidInput for bad token, got %v", err)
 	}
@@ -450,7 +581,7 @@ func TestProgramMemberService_AcceptInvite_InvalidToken(t *testing.T) {
 
 func TestProgramMemberService_DeclineInvite_InvalidToken(t *testing.T) {
 	svc := newMemberSvc(&stubMemberRepo{}, &stubProgRepo{}, &stubNotifier{})
-	err := svc.DeclineInvite(context.Background(), "not-a-valid-token", "user-1")
+	err := svc.DeclineInvite(context.Background(), "not-a-valid-token", models.UserPrincipal{UserID: "user-1"})
 	if !errors.Is(err, domain.ErrInvalidInput) {
 		t.Errorf("expected ErrInvalidInput for bad token, got %v", err)
 	}
@@ -476,7 +607,7 @@ func TestProgramMemberService_AcceptInvite_NotifiesAdminsOnlyAfterWrite(t *testi
 				},
 			}
 			n := &stubNotifier{}
-			_, err := newMemberSvc(memberRepo, &stubProgRepo{}, n).AcceptInvite(context.Background(), token, "mentor-1")
+			_, err := newMemberSvc(memberRepo, &stubProgRepo{}, n).AcceptInvite(context.Background(), token, models.UserPrincipal{UserID: "mentor-1"})
 			want := 1
 			if writeErr != nil {
 				want = 0
@@ -500,10 +631,10 @@ func TestProgramMemberService_InviteRejectsMismatchedPrincipal(t *testing.T) {
 	}
 	svc := newMemberSvc(&stubMemberRepo{}, &stubProgRepo{}, &stubNotifier{})
 
-	if _, err := svc.AcceptInvite(context.Background(), token, "different-user"); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := svc.AcceptInvite(context.Background(), token, models.UserPrincipal{UserID: "different-user"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Errorf("accept should reject mismatched principal with ErrForbidden, got %v", err)
 	}
-	if err := svc.DeclineInvite(context.Background(), token, "different-user"); !errors.Is(err, domain.ErrForbidden) {
+	if err := svc.DeclineInvite(context.Background(), token, models.UserPrincipal{UserID: "different-user"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Errorf("decline should reject mismatched principal with ErrForbidden, got %v", err)
 	}
 }
@@ -522,7 +653,7 @@ func TestProgramMemberService_DeclineInvite_NotifiesAdmins(t *testing.T) {
 	n := &stubNotifier{}
 	svc := newMemberSvc(memberRepo, &stubProgRepo{}, n)
 
-	if err := svc.DeclineInvite(context.Background(), token, "mentor-1"); err != nil {
+	if err := svc.DeclineInvite(context.Background(), token, models.UserPrincipal{UserID: "mentor-1"}); err != nil {
 		t.Fatalf("DeclineInvite: %v", err)
 	}
 	if n.adminMentorDeclinedCalls != 1 || n.mentorDeclinedCalls != 0 {
@@ -576,7 +707,17 @@ var requester = models.UserPrincipal{UserID: "user-1", LFID: "user-1-lfid", Emai
 
 const selfMemberID = "0b9e4d2a-7c61-4e35-8f1d-3a2b6c9d4e17"
 
+// publishedProgRepo serves a published program whose mentor requests are open.
 func publishedProgRepo() *stubProgRepo {
+	return &stubProgRepo{
+		getByID: func(_ context.Context, id string) (*models.Program, error) {
+			return &models.Program{ID: id, Status: models.ProgramStatusPublished, AcceptMentorRequests: true, MentorRequestsOpen: true}, nil
+		},
+	}
+}
+
+// closedRequestsProgRepo serves a published program whose mentor requests are not open.
+func closedRequestsProgRepo() *stubProgRepo {
 	return &stubProgRepo{
 		getByID: func(_ context.Context, id string) (*models.Program, error) {
 			return &models.Program{ID: id, Status: models.ProgramStatusPublished}, nil
@@ -719,11 +860,53 @@ func TestProgramMemberService_RequestMentorship_ConflictsWithExistingRow(t *test
 					return nil, nil
 				},
 			}
+			// The conflict wins over closed mentor requests, so an invited or
+			// requested mentor is told about the row they already have.
+			for name, progRepo := range map[string]*stubProgRepo{"open": publishedProgRepo(), "closed": closedRequestsProgRepo()} {
+				n := &stubNotifier{}
+				svc := newMemberSvc(memberRepo, progRepo, n)
+				_, err := svc.RequestMentorship(context.Background(), selfProgramID, requester)
+				if !errors.Is(err, domain.ErrConflict) {
+					t.Errorf("requests %s: expected ErrConflict, got %v", name, err)
+				}
+				if n.adminMentorRequestedCalls != 0 {
+					t.Errorf("requests %s: NotifyAdminMentorRequested called %d times; want 0", name, n.adminMentorRequestedCalls)
+				}
+			}
+		})
+	}
+}
+
+func TestProgramMemberService_RequestMentorship_RefusedWhenRequestsClosed(t *testing.T) {
+	for name, existing := range map[string]*models.ProgramMember{
+		"new request":       nil,
+		"withdrawn request": {ID: "existing", MemberType: models.MemberTypeMentor, Status: memberStatus(models.ProgramMemberStatusWithdrawn)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			memberRepo := &stubMemberRepo{
+				findByUserAndType: func(context.Context, string, string, models.MemberType) (*models.ProgramMember, error) {
+					if existing == nil {
+						return nil, domain.ErrProgramMemberNotFound
+					}
+					return existing, nil
+				},
+				create: func(context.Context, string, models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
+					t.Fatal("no row may be created while mentor requests are closed")
+					return nil, nil
+				},
+				updateIfStatus: func(context.Context, string, []models.ProgramMemberStatus, models.ProgramMemberUpdateInput) (*models.ProgramMember, error) {
+					t.Fatal("a withdrawn row must not be reopened while mentor requests are closed")
+					return nil, nil
+				},
+			}
 			n := &stubNotifier{}
-			svc := newMemberSvc(memberRepo, publishedProgRepo(), n)
+			svc := newMemberSvc(memberRepo, closedRequestsProgRepo(), n)
 			_, err := svc.RequestMentorship(context.Background(), selfProgramID, requester)
-			if !errors.Is(err, domain.ErrConflict) {
-				t.Errorf("expected ErrConflict, got %v", err)
+			if !errors.Is(err, domain.ErrIneligible) {
+				t.Fatalf("expected ErrIneligible, got %v", err)
+			}
+			if !strings.Contains(err.Error(), "not accepting mentor requests") {
+				t.Errorf("error = %q; want it to say the program is not accepting mentor requests", err)
 			}
 			if n.adminMentorRequestedCalls != 0 {
 				t.Errorf("NotifyAdminMentorRequested called %d times; want 0", n.adminMentorRequestedCalls)
@@ -974,6 +1157,9 @@ func TestProgramMemberService_AnswerMineInvite_FromInvited(t *testing.T) {
 			if got := tc.notified(n); got != 1 {
 				t.Errorf("admin notified %d times; want 1", got)
 			}
+			if n.mentorApprovedCalls != 0 {
+				t.Errorf("NotifyMentorApproved called %d times; want 0 on mentor self-acceptance", n.mentorApprovedCalls)
+			}
 		})
 	}
 }
@@ -1063,27 +1249,6 @@ func TestProgramMemberService_AnswerMineInvite_InvalidIDOrCaller(t *testing.T) {
 }
 
 // ── Lifecycle and invite-email changes ───────────────────────────────────────
-
-func TestProgramMemberService_Create_RequestedMentor_SendsNoInvite(t *testing.T) {
-	memberRepo := &stubMemberRepo{
-		create: func(_ context.Context, _ string, in models.ProgramMemberCreateInput) (*models.ProgramMember, error) {
-			return &models.ProgramMember{Status: in.Status}, nil
-		},
-	}
-	n := &stubNotifier{}
-	svc := newMemberSvc(memberRepo, publishedProgRepo(), n)
-	_, err := svc.Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{
-		UserID:     "mentor-1",
-		MemberType: models.MemberTypeMentor,
-		Status:     memberStatus(models.ProgramMemberStatusRequested),
-	})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	if n.mentorInvitedCalls != 0 {
-		t.Errorf("NotifyMentorInvited called %d times; want 0", n.mentorInvitedCalls)
-	}
-}
 
 // Withdrawing a request is the mentor's action; an admin declines or deletes.
 func TestProgramMemberService_Update_AdminCannotWithdrawRequestedOrPending(t *testing.T) {
@@ -1194,6 +1359,26 @@ func TestProgramMemberService_Update_LostRaceSendsNoDeclinedEmail(t *testing.T) 
 	}
 }
 
+func TestProgramMemberService_Update_LostRaceSendsNoApprovedEmail(t *testing.T) {
+	memberRepo := &stubMemberRepo{
+		getByID: func(_ context.Context, id string) (*models.ProgramMember, error) {
+			return &models.ProgramMember{ID: id, ProgramID: "prog-1", UserID: "u1", MemberType: models.MemberTypeMentor, Status: memberStatus(models.ProgramMemberStatusRequested)}, nil
+		},
+		updateIfStatus: func(context.Context, string, []models.ProgramMemberStatus, models.ProgramMemberUpdateInput) (*models.ProgramMember, error) {
+			return nil, domain.ErrInvalidStateTransition
+		},
+	}
+	n := &stubNotifier{}
+	svc := newMemberSvc(memberRepo, &stubProgRepo{}, n)
+	_, err := svc.Update(context.Background(), "prog-1", "member-1", models.ProgramMemberUpdateInput{Status: memberStatus(models.ProgramMemberStatusApproved)}, "admin-1")
+	if !errors.Is(err, domain.ErrInvalidStateTransition) {
+		t.Errorf("expected ErrInvalidStateTransition, got %v", err)
+	}
+	if n.mentorApprovedCalls != 0 {
+		t.Errorf("NotifyMentorApproved called %d times; want 0 when the write lost the race", n.mentorApprovedCalls)
+	}
+}
+
 // Accepting or declining an invite writes only while the row is still invited.
 func TestProgramMemberService_InviteResponse_WritesOnlyFromInvited(t *testing.T) {
 	token, err := auth.GenerateInviteToken("prog-1", "mentor-1", "test-secret")
@@ -1225,18 +1410,22 @@ func TestProgramMemberService_InviteResponse_WritesOnlyFromInvited(t *testing.T)
 
 	t.Run("accept", func(t *testing.T) {
 		var gotFrom []models.ProgramMemberStatus
-		svc := newMemberSvc(newRepo(&gotFrom, nil), &stubProgRepo{}, &stubNotifier{})
-		if _, err := svc.AcceptInvite(context.Background(), token, "mentor-1"); err != nil {
+		n := &stubNotifier{}
+		svc := newMemberSvc(newRepo(&gotFrom, nil), &stubProgRepo{}, n)
+		if _, err := svc.AcceptInvite(context.Background(), token, models.UserPrincipal{UserID: "mentor-1"}); err != nil {
 			t.Fatalf("AcceptInvite: %v", err)
 		}
 		if !slices.Equal(gotFrom, invitedOnly) {
 			t.Errorf("from = %v; want [invited]", gotFrom)
 		}
+		if n.mentorApprovedCalls != 0 {
+			t.Errorf("NotifyMentorApproved called %d times; want 0 on mentor self-acceptance", n.mentorApprovedCalls)
+		}
 	})
 	t.Run("decline", func(t *testing.T) {
 		var gotFrom []models.ProgramMemberStatus
 		svc := newMemberSvc(newRepo(&gotFrom, nil), &stubProgRepo{}, &stubNotifier{})
-		if err := svc.DeclineInvite(context.Background(), token, "mentor-1"); err != nil {
+		if err := svc.DeclineInvite(context.Background(), token, models.UserPrincipal{UserID: "mentor-1"}); err != nil {
 			t.Fatalf("DeclineInvite: %v", err)
 		}
 		if !slices.Equal(gotFrom, invitedOnly) {
@@ -1247,7 +1436,7 @@ func TestProgramMemberService_InviteResponse_WritesOnlyFromInvited(t *testing.T)
 		var gotFrom []models.ProgramMemberStatus
 		n := &stubNotifier{}
 		svc := newMemberSvc(newRepo(&gotFrom, domain.ErrInvalidStateTransition), &stubProgRepo{}, n)
-		if err := svc.DeclineInvite(context.Background(), token, "mentor-1"); !errors.Is(err, domain.ErrInvalidStateTransition) {
+		if err := svc.DeclineInvite(context.Background(), token, models.UserPrincipal{UserID: "mentor-1"}); !errors.Is(err, domain.ErrInvalidStateTransition) {
 			t.Errorf("expected ErrInvalidStateTransition, got %v", err)
 		}
 		if n.mentorDeclinedCalls != 0 {

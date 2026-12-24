@@ -30,6 +30,9 @@ type applicationService interface {
 	WithdrawForMenteeAfterGatewayAuthorization(ctx context.Context, id string) (*models.Application, error)
 	BulkDeclineByTerm(ctx context.Context, termID, actorID string) (int, error)
 	ListPastMenteesByTerm(ctx context.Context, termID string) ([]*models.Application, error)
+	SendCompletionLetter(ctx context.Context, id, actorID string) error
+	ListContacts(ctx context.Context, id, actorID string) (*models.ApplicationContacts, error)
+	SendContactMessage(ctx context.Context, id, actorID string, input models.ApplicationContactInput) error
 }
 
 func (h *ApplicationHandler) ListByProgram(w http.ResponseWriter, r *http.Request) {
@@ -171,11 +174,16 @@ func (h *ApplicationHandler) UpdateStatus(w http.ResponseWriter, r *http.Request
 		Error(w, fmt.Errorf("%w: status is required", domain.ErrInvalidInput))
 		return
 	}
-	input.ActorID = principal.UserID
+	actorName := principal.Name
+	if actorName == "" {
+		actorName = principal.Username
+	}
 	app, err := h.svc.Update(r.Context(), chi.URLParam(r, "id"), models.ApplicationUpdateInput{
 		Status:         input.Status,
 		AttendanceType: input.AttendanceType,
-		ActorID:        input.ActorID,
+		Note:           input.Note,
+		ActorID:        principal.UserID,
+		ActorName:      actorName,
 	})
 	if err != nil {
 		Error(w, err)
@@ -352,6 +360,57 @@ func (h *ApplicationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	id := chi.URLParam(r, "id")
 	if err := h.svc.Delete(r.Context(), id, principal.UserID); err != nil {
+		Error(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SendCompletionLetter handles POST /v1/me/applications/{id}/completion-letter: it emails the
+// caller a new issue of the graduation letter for their own graduated mentee application.
+func (h *ApplicationHandler) SendCompletionLetter(w http.ResponseWriter, r *http.Request) {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		Error(w, domain.ErrUnauthorized)
+		return
+	}
+	if err := h.svc.SendCompletionLetter(r.Context(), chi.URLParam(r, "id"), principal.UserID); err != nil {
+		Error(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListContacts handles GET /v1/applications/{id}/contacts: who the caller may message about their own
+// accepted or graduated mentee application.
+func (h *ApplicationHandler) ListContacts(w http.ResponseWriter, r *http.Request) {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		Error(w, domain.ErrUnauthorized)
+		return
+	}
+	contacts, err := h.svc.ListContacts(r.Context(), chi.URLParam(r, "id"), principal.UserID)
+	if err != nil {
+		Error(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, contacts)
+}
+
+// SendContactMessage handles POST /v1/applications/{id}/contacts/message: it emails the caller's
+// message to the chosen mentors and Program Admin of their own accepted or graduated mentee
+// application.
+func (h *ApplicationHandler) SendContactMessage(w http.ResponseWriter, r *http.Request) {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		Error(w, domain.ErrUnauthorized)
+		return
+	}
+	var input models.ApplicationContactInput
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	if err := h.svc.SendContactMessage(r.Context(), chi.URLParam(r, "id"), principal.UserID, input); err != nil {
 		Error(w, err)
 		return
 	}

@@ -27,11 +27,22 @@ describe('application window', () => {
   it.each([
     ['before the start day', '2026-05-31T23:59:59Z', 'opens-soon'],
     ['on the start day before its stored time', '2026-06-01T00:00:00Z', 'accepting'],
-    ['through the last second of the end day', '2026-08-01T23:59:59Z', 'accepting'],
-    ['after the end day, while the term is still open', '2026-08-02T00:00:00Z', 'in-progress'],
+    ['through the last second of the end day in UTC', '2026-08-01T23:59:59Z', 'accepting'],
+    ['until the end of the end day in UTC-12', '2026-08-02T11:59:59.999Z', 'accepting'],
+    ['from 12:00 UTC the next day, term still open', '2026-08-02T12:00:00Z', 'in-progress'],
   ])('%s', (_, now, want) => {
     expect(getProgramTermDisplayStatus(term(), new Date(now))).toBe(want);
     expect(getActiveTerms([term()], new Date(now))).toHaveLength(want === 'accepting' ? 1 : 0);
+  });
+
+  it('closes at the same instant when the close date is stored at the end of its UTC day', () => {
+    const lateClose = term({ applicationsCloseAt: '2026-08-01T23:59:59.999Z' });
+    expect(getProgramTermDisplayStatus(lateClose, new Date('2026-08-02T11:59:59.999Z'))).toBe(
+      'accepting',
+    );
+    expect(getProgramTermDisplayStatus(lateClose, new Date('2026-08-02T12:00:00Z'))).toBe(
+      'in-progress',
+    );
   });
 
   it('treats an open term missing either window date as in progress, not accepting', () => {

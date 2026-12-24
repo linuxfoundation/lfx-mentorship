@@ -13,14 +13,22 @@ import (
 // UserRepository defines persistence operations for users.
 type UserRepository interface {
 	GetByID(ctx context.Context, id string) (*models.User, error)
+	// GetByLFID and the upserts match an LFID ignoring letter case. UpsertByLFID keeps the stored
+	// spelling; the sign-in upserts, BootstrapByLFID and UpsertByLFIDIfUnchanged, replace it with
+	// the caller's verified one unless the user has access grants, whose FGA tuples name the stored
+	// spelling.
 	GetByLFID(ctx context.Context, lfid string) (*models.User, error)
 	List(ctx context.Context, filter models.UserFilter) ([]*models.User, *models.PaginationMeta, error)
 	Create(ctx context.Context, input models.UserCreateInput) (*models.User, error)
 	UpsertByLFID(ctx context.Context, input models.UserCreateInput) (*models.User, error)
 	// BootstrapByLFID upserts the caller's own row from their verified identity, taking the email
-	// back from any other row that still holds it. fill sets only columns still NULL at write
-	// time and never takes an email from another row (ErrEmailInUse instead).
-	BootstrapByLFID(ctx context.Context, input models.UserCreateInput, fill models.UserIdentityFill) (*models.User, error)
+	// back from any other row that still holds it. UpsertByLFID never takes an email from another
+	// row; it returns ErrEmailInUse instead.
+	BootstrapByLFID(ctx context.Context, input models.UserCreateInput) (*models.User, error)
+	// UpsertByLFIDIfUnchanged is UpsertByLFID that replaces the stored email only while the row
+	// has not been written since it was read, before input.Email was looked up. updatedOn is the
+	// row's UpdatedOn then, nil when there was no row.
+	UpsertByLFIDIfUnchanged(ctx context.Context, input models.UserCreateInput, updatedOn *time.Time) (*models.User, error)
 	// SearchCandidates matches part of a name or an LFID prefix, never an email.
 	SearchCandidates(ctx context.Context, query string, limit int) ([]*models.User, error)
 	Update(ctx context.Context, id string, input models.UserUpdateInput) (*models.User, error)
@@ -85,6 +93,9 @@ type ProgramRepository interface {
 	GetEnrollmentTemplate(ctx context.Context, programID string) (*models.ProgramEnrollmentTemplate, error)
 	GetManagementSummary(ctx context.Context, programID string) (*models.ProgramManagementSummary, error)
 	GetHeaderProjection(ctx context.Context, programID string) (*models.ProgramHeaderProjection, error)
+	// GetSubmitter returns the program's submitter, ErrProgramNotFound for an
+	// unknown program, or ErrUserNotFound when the program has no submitter LFID.
+	GetSubmitter(ctx context.Context, programID string) (*models.ProgramSubmitter, error)
 	NameAvailable(ctx context.Context, name, excludeProgramID string) (bool, error)
 	ListCatalog(ctx context.Context, filter models.ProgramFilter) ([]*models.ProgramCatalogItem, *models.PaginationMeta, error)
 	GetCatalog(ctx context.Context, id string) (*models.ProgramCatalogItem, error)
@@ -129,8 +140,8 @@ type ProgramTermRepository interface {
 	Delete(ctx context.Context, id string) error
 	CloseWithBulkDecline(ctx context.Context, id string) (*models.ProgramTerm, []*models.Application, error)
 
-	// ListEndedIDs returns the IDs of the open terms that ended before now and have no pending or
-	// accepted mentee application left.
+	// ListEndedIDs returns the IDs of the open terms that ended before now, whose application window
+	// has closed, and that have no pending or accepted mentee application left.
 	ListEndedIDs(ctx context.Context, now time.Time) ([]string, error)
 	// CloseEnded closes a term ListEndedIDs returned, after checking under lock that it still
 	// qualifies. A term that no longer does returns ErrInvalidStateTransition.
@@ -157,6 +168,15 @@ type ProgramMemberRepository interface {
 	// write are atomic, so a status validated by the caller cannot go stale.
 	UpdateIfStatus(ctx context.Context, id string, from []models.ProgramMemberStatus, input models.ProgramMemberUpdateInput) (*models.ProgramMember, error)
 	Delete(ctx context.Context, id string) error
+	// FindEmailInvite returns the program's email invitation (a mentor row with no
+	// user) for an address, compared without case, or ErrProgramMemberNotFound.
+	FindEmailInvite(ctx context.Context, programID, address string) (*models.ProgramMember, error)
+	// DeleteEmailInvite deletes id only while it is still an email invitation (no
+	// user), returning ErrProgramMemberNotFound when it is gone or was claimed.
+	DeleteEmailInvite(ctx context.Context, id string) error
+	// ClaimEmailInvite approves userID as a mentor from an open email invitation,
+	// reusing userID's own reinvitable mentor row on the program when there is one.
+	ClaimEmailInvite(ctx context.Context, id, userID string) (*models.ProgramMember, error)
 }
 
 // ApplicationRepository defines persistence operations for applications.
@@ -191,6 +211,16 @@ type ApplicationRepository interface {
 	ListPastMenteesByTerm(ctx context.Context, termID string) ([]*models.Application, error)
 	// ListPrerequisiteRemindersDue returns the applications due a prerequisite reminder on now's UTC day.
 	ListPrerequisiteRemindersDue(ctx context.Context, now time.Time) ([]*models.PrerequisiteReminderCandidate, error)
+	// ClaimCompletionLetterSend records a completion letter send for an application now, unless one
+	// was recorded within cooldown, and reports whether it did: concurrent callers get one claim.
+	ClaimCompletionLetterSend(ctx context.Context, id string, cooldown time.Duration) (bool, error)
+	// ReleaseCompletionLetterSend forgets an application's recorded send, so a failed send can be retried.
+	ReleaseCompletionLetterSend(ctx context.Context, id string) error
+	// ClaimContactMessageSend records a mentee's contact message for an application now, unless one
+	// was recorded within cooldown, and reports whether it did.
+	ClaimContactMessageSend(ctx context.Context, id string, cooldown time.Duration) (bool, error)
+	// ReleaseContactMessageSend forgets an application's recorded contact message, so a failed send can be retried.
+	ReleaseContactMessageSend(ctx context.Context, id string) error
 }
 
 // FileReplacement points a file column at a freshly written object.

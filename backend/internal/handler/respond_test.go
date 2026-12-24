@@ -58,6 +58,7 @@ func TestError_WrappedSentinels(t *testing.T) {
 		{errors.New("oops"), http.StatusInternalServerError},
 		{domain.ErrUnauthorized, http.StatusUnauthorized},
 		{domain.ErrForbidden, http.StatusForbidden},
+		{domain.ErrTooManyRequests, http.StatusTooManyRequests},
 		{domain.ErrConflict, http.StatusConflict},
 		{domain.ErrEmailInUse, http.StatusConflict},
 		{domain.ErrInvalidStateTransition, http.StatusConflict},
@@ -170,7 +171,7 @@ func TestError_LogsServerFaultsAndRejections(t *testing.T) {
 		}
 	}
 
-	for _, quiet := range []error{domain.ErrInvalidInput, domain.ErrUnauthorized, domain.ErrForbidden, domain.ErrProgramNotFound} {
+	for _, quiet := range []error{domain.ErrInvalidInput, domain.ErrUnauthorized, domain.ErrForbidden, domain.ErrTooManyRequests, domain.ErrProgramNotFound} {
 		buf.Reset()
 		callError(quiet)
 		if buf.Len() != 0 {
@@ -187,5 +188,22 @@ func TestError_ConflictBody(t *testing.T) {
 	}
 	if body.Error != "conflict" {
 		t.Errorf("body = %q; want %q", body.Error, "conflict")
+	}
+}
+
+func TestError_WritesPaused(t *testing.T) {
+	w := callError(fmt.Errorf("update program: %w", domain.ErrWritesPaused))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d; want 503", w.Code)
+	}
+	if got := w.Header().Get("Retry-After"); got != "300" {
+		t.Fatalf("Retry-After = %q; want 300", got)
+	}
+	var body errorBody
+	if err := json.NewDecoder(w.Body).Decode(&body); err != nil || body.Error != domain.ErrWritesPaused.Error() {
+		t.Fatalf("body = %+v (%v)", body, err)
+	}
+	if w := callError(domain.ErrUpstreamUnavailable); w.Header().Get("Retry-After") != "" {
+		t.Fatal("an upstream outage must not send Retry-After")
 	}
 }

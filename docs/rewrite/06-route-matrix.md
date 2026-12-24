@@ -30,7 +30,7 @@ Three rules govern the whole table, and each is a place a RuleSet can be wrong w
 | Route | Auth | Object | Relation | Service must also |
 | --- | --- | --- | --- | --- |
 | `GET /livez`, `/healthz`, `/readyz` | — | — | — | **Not routed through the gateway at all.** These are kubelet probe targets on the cluster-local Service; exposing them on `lfx-api.{lfx.domain}` publishes liveness surface for no caller that needs it |
-| `GET/POST /v1/admin/approver-team/members`, `DELETE /v1/admin/approver-team/members/{userID}` | — | — | — | **Not routed through the gateway.** Approver-team administration is cluster-local until a platform staff relation is approved: the roster is reconciled from `approverTeam.members` in Helm values by `/app/approver-admin` (see `backend/docs/api.md`). The service keeps its `manage:mentorship:approvers` scope check as defence in depth |
+| `GET/POST /v1/admin/approver-team/members`, `DELETE /v1/admin/approver-team/members/{userID}` | — | — | — | **Removed** ([#448](https://github.com/linuxfoundation/lfx-mentorship/issues/448)). The roster has no HTTP API; it is reconciled from `approverTeam.members` in Helm values by `/app/approver-admin` (see `backend/docs/api.md`) |
 
 ## Public catalog reads
 
@@ -63,6 +63,7 @@ Public collections are service-owned and reach the gateway through `allow_all` r
 | --- | --- | --- | --- | --- |
 | `POST /v1/mentor-invites/{token}/accept` | required | — | `allow_all` | **Compare the token's subject to the caller** (AQ-7). `ValidateInviteToken` returns the `userID` that `GenerateInviteToken` signed; reject unless it matches `principal`. Without this, `allow_all` lets any authenticated caller accept a known invitation |
 | `POST /v1/mentor-invites/{token}/decline` | required | — | `allow_all` | As above |
+| `GET /v1/mentor-invites/{token}` | required | — | `allow_all` | As above; it returns only the program's ID and name |
 
 These are the documented exception to "no service-side authorization decisions" ([04](./04-authorization-model.md) AQ-7). Note the **Auth** change: both routes are unauthenticated today, since the token was the whole credential. Behind Heimdall they require a token *and* the ownership check — the HMAC alone no longer suffices, because the accept must bind to a real LFID.
 
@@ -90,6 +91,7 @@ Per [04 §decision 7](./04-authorization-model.md), `user` has no relations of i
 | `PATCH /v1/programs/{uid}` | required | `mentorship_program:{uid}` | `writer` | **Metadata only — must reject a `status` field** rather than ignoring it, so a smuggled transition fails loudly ([04 §decision 6](./04-authorization-model.md)) |
 | `POST /v1/programs/{uid}/hide` | required | `mentorship_program:{uid}` | `writer` | New route (`published → hidden`). Refuses while the program has active applications |
 | `POST /v1/programs/{uid}/unhide` | required | `mentorship_program:{uid}` | `writer` | New route (`hidden → published`). Must check the source is `hidden`, so a program admin cannot publish a `pending` program past the approver team |
+| `GET /v1/programs/{uid}/submitter` | required | `mentorship_program:{uid}` | `auditor` | Returns the submitter's email, so it stays off the `viewer` routes. `auditor` admits the program's admins (through `writer`) and the approver team (through `approver`), the audiences of the program page and the review page. It also admits users granted `auditor` on the program directly and the project's auditors (`auditor_guard from project`: project `auditor`, `global_writer` and `global_auditor`). That wider audience is accepted: they already read the program's settings and history. Mentors do not hold `auditor`, so they do not see the email |
 | `POST /v1/programs/{uid}/decision` | required | `mentorship_approver_team:global` | `member` | New route (`pending → published \| rejected`). **The one rule whose object is static**, not extracted from the path — approval is deliberately outside the program's own relations so admins cannot approve their own programs |
 | `DELETE /v1/programs/{uid}` | required | `mentorship_program:{uid}` | `writer` | Emit `delete_access` for the program **and** every application and task beneath it, or their tuples are orphaned |
 | `POST /v1/programs/{uid}/skills` | required | `mentorship_program:{uid}` | `writer` | — |
@@ -123,7 +125,9 @@ Terms are not an FGA type and the current paths expose no program UID, so all of
 | `GET /v1/applications/{uid}` | required | `mentorship_application:{uid}` | `auditor` | Admits the applicant — which is why the reviewer note is its own route |
 | `PATCH /v1/applications/{uid}/status` | required | `mentorship_application:{uid}` | `manager` | New route. **The application's `manager`** = `writer from mentorship_program` — admins only, excluding mentors |
 | `POST /v1/applications/{uid}/withdraw` | required | `mentorship_application:{uid}` | `mentee` | New route. The `pending`-only limit is a workflow rule in the service |
-| `POST /v1/applications/{uid}/withdraw-for-mentee` | required | `mentorship_application:{uid}` | `manager` | New route. Staff-assisted, permitted in any state except `declined` and `graduated` |
+| `GET /v1/applications/{uid}/contacts` | required | `mentorship_application:{uid}` | `mentee` | New route ([#509](https://github.com/linuxfoundation/lfx-mentorship/issues/509)). Approved mentors by name and whether there is a Program Admin; `accepted`/`graduated` only, in the service |
+| `POST /v1/applications/{uid}/contacts/message` | required | `mentorship_application:{uid}` | `mentee` | New route ([#509](https://github.com/linuxfoundation/lfx-mentorship/issues/509)). Emails the mentee's message to the chosen mentors and Program Admin; the message is not stored; one per application every 2 minutes (`429`) |
+| `POST /v1/applications/{uid}/withdraw-for-mentee` | required | `mentorship_application:{uid}` | `manager` | New route. Staff-assisted, permitted only on a `pending` application (an already `withdrawn` one is a no-op); an accepted mentee's mentorship ends as `admin_withdrawn`, with a note, through `PATCH …/status` (#176) |
 | `POST /v1/applications/{uid}/reapply` | required | `mentorship_application:{uid}` | `mentee` | New route |
 | `PUT /v1/applications/{uid}/evaluation` | required | `mentorship_application:{uid}` | `reviewer` | New route. Mentors and admins, **not** the applicant |
 | `GET`/`PUT /v1/applications/{uid}/note` | required | `mentorship_application:{uid}` | `reviewer` | New route. Its own route precisely because `auditor` (which the applicant holds) may fetch the application |
@@ -136,7 +140,7 @@ Terms are not an FGA type and the current paths expose no program UID, so all of
 | `POST /v1/applications/{uid}/tasks` | required | `mentorship_application:{uid}` | `reviewer` | **`reviewer`, not `manager`** — the application's `manager` excludes mentors, but assigning tasks is a mentor capability ([04 §decision 7](./04-authorization-model.md)) |
 | `GET /v1/applications/{uid}/tasks` | required | `mentorship_application:{uid}` | `auditor` | Admits the mentee, who must see their own tasks |
 | `GET /v1/tasks/{uid}` | required | `mentorship_task:{uid}` | `auditor` | `assignee or manager` |
-| `PATCH /v1/tasks/{uid}` | required | `mentorship_task:{uid}` | `manager` | Mentors' and admins' full edit: content, `submit_file`, and any `status` from any `status` ([lfx-mentorship#227](https://github.com/linuxfoundation/lfx-mentorship/issues/227)). **Must reject the assignee's `file` and the denormalised `application_status`/`program_term_status`**, and refuse the assignee — split per decision 6 |
+| `PATCH /v1/tasks/{uid}` | required | `mentorship_task:{uid}` | `manager` | Mentors' and admins' full edit: content, `submit_file`, and any `status` from any `status` ([lfx-mentorship#227](https://github.com/linuxfoundation/lfx-mentorship/issues/227)). **Must reject the assignee's `file`**, and refuse the assignee — split per decision 6 |
 | `PATCH /v1/tasks/{uid}/submission` | required | `mentorship_task:{uid}` | `assignee` | New route — the mentee |
 | `PATCH /v1/tasks/{uid}/review` | required | `mentorship_task:{uid}` | `manager` | New route — mentors and admins (`reviewer from mentorship_application`) |
 | `DELETE /v1/tasks/{uid}` | required | `mentorship_task:{uid}` | `manager` | — |

@@ -128,8 +128,8 @@ func TestProgramMemberService_Create_DropsLongDirectoryName(t *testing.T) {
 	}
 	users := &stubInviteeUsers{}
 	var captured models.ProgramMemberCreateInput
-	if _, err := newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{}).
-		Create(context.Background(), "prog-1", models.ProgramMemberCreateInput{LFID: "ada", MemberType: models.MemberTypeMentor}); err != nil {
+	if _, err := createAsAdmin(newInviteSvc(users, dir, capturingMemberRepo(&captured), &stubNotifier{}),
+		models.ProgramMemberCreateInput{LFID: "ada", MemberType: models.MemberTypeMentor}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if users.upserted == nil || users.upserted.Name != nil || users.upserted.FamilyName != nil || users.upserted.GivenName == nil || *users.upserted.GivenName != "Ada" {
@@ -170,7 +170,7 @@ func TestUserService_Update_NameLength(t *testing.T) {
 func TestUserService_Bootstrap_RejectsLongName(t *testing.T) {
 	called := false
 	svc := service.NewUserService(&stubUserRepository{
-		bootstrap: func(context.Context, models.UserCreateInput, models.UserIdentityFill) (*models.User, error) {
+		bootstrap: func(context.Context, models.UserCreateInput) (*models.User, error) {
 			called = true
 			return &models.User{}, nil
 		},

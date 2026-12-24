@@ -167,6 +167,17 @@ func (s *ProgramService) GetHeaderProjection(ctx context.Context, programID stri
 	return s.repo.GetHeaderProjection(ctx, programID)
 }
 
+// GetSubmitter returns the user who submitted the program. Since the response
+// carries the submitter's email, the gateway admits only program auditors: its
+// Program Admins, the approver team, direct auditors and the project's auditors.
+func (s *ProgramService) GetSubmitter(ctx context.Context, programID string) (*models.ProgramSubmitter, error) {
+	submitter, err := s.repo.GetSubmitter(ctx, programID)
+	if err != nil {
+		return nil, fmt.Errorf("get program submitter: %w", err)
+	}
+	return submitter, nil
+}
+
 func (s *ProgramService) NameAvailable(ctx context.Context, name, excludeProgramID string) (bool, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -534,7 +545,7 @@ func (s *ProgramService) CreateEnrollment(ctx context.Context, input models.Prog
 				return nil, err
 			}
 		}
-		templates := make([]taskTemplate, 0, len(prerequisites))
+		templates := make([]models.TaskTemplate, 0, len(prerequisites))
 		for _, prerequisite := range prerequisites {
 			if !prerequisite.Required {
 				continue
@@ -544,7 +555,7 @@ func (s *ProgramService) CreateEnrollment(ctx context.Context, input models.Prog
 				value := taskSubmitFileRequired
 				submitFile = &value
 			}
-			templates = append(templates, taskTemplate{Name: prerequisite.Name, Description: prerequisite.Description, SubmitFile: submitFile, DueDate: prerequisite.DueDate})
+			templates = append(templates, models.TaskTemplate{Name: prerequisite.Name, Description: prerequisite.Description, SubmitFile: submitFile, DueDate: prerequisite.DueDate})
 		}
 		marshaled, _ := json.Marshal(templates)
 		// The same rules a program update applies, so names are unique as the sync matches them.
@@ -567,12 +578,15 @@ func (s *ProgramService) CreateEnrollment(ctx context.Context, input models.Prog
 	if !available {
 		return nil, fmt.Errorf("%w: program name is already in use", domain.ErrConflict)
 	}
-	urls := []*string{input.Program.RepoLink, input.Program.WebsiteURL, input.Program.CodeOfConduct}
-	if s.projects == nil { // otherwise Project Service's logo replaces the caller's
-		urls = append(urls, input.Program.ProjectLogoURL)
+	if err := validateProgramLinks(
+		programLink{"repositoryUrl", input.Program.RepoLink},
+		programLink{"websiteUrl", input.Program.WebsiteURL},
+		programLink{"codeOfConductUrl", input.Program.CodeOfConduct},
+	); err != nil {
+		return nil, err
 	}
-	for _, value := range urls {
-		if err := validateHTTPURL(value); err != nil {
+	if s.projects == nil { // otherwise Project Service's logo replaces the caller's
+		if err := validateHTTPURL("projectLogoUrl", input.Program.ProjectLogoURL); err != nil {
 			return nil, err
 		}
 	}
@@ -644,18 +658,35 @@ func normalizeProjectMetadata(slug, name, logoURL *string) (*string, *string, *s
 	return slug, name, logoURL, nil
 }
 
-// validateHTTPURL accepts an absent or blank value, or an absolute http(s) URL.
-func validateHTTPURL(value *string) error {
+// programLink is a link field of a program request, under the name that request gives it.
+type programLink struct {
+	field string
+	value *string
+}
+
+// validateProgramLinks checks each link with validateHTTPURL.
+func validateProgramLinks(links ...programLink) error {
+	for _, link := range links {
+		if err := validateHTTPURL(link.field, link.value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateHTTPURL accepts an absent or blank value, or an absolute http(s) URL. The error names field, so the caller can
+// tell which value to fix.
+func validateHTTPURL(field string, value *string) error {
 	if value == nil || strings.TrimSpace(*value) == "" {
 		return nil
 	}
 	parsed, err := url.ParseRequestURI(*value)
-	if err != nil || parsed.Host == "" {
-		return fmt.Errorf("%w: invalid URL", domain.ErrInvalidInput)
+	scheme := ""
+	if err == nil {
+		scheme = strings.ToLower(parsed.Scheme)
 	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("%w: invalid URL", domain.ErrInvalidInput)
+	if err != nil || parsed.Host == "" || (scheme != "http" && scheme != "https") {
+		return fmt.Errorf("%w: %s must be an absolute http(s) URL, such as https://example.org", domain.ErrInvalidInput, field)
 	}
 	return nil
 }
@@ -707,13 +738,17 @@ func (s *ProgramService) Update(ctx context.Context, id string, input models.Pro
 	if err := validateName("name", input.Name); err != nil {
 		return nil, err
 	}
-	if input.ProgramTermStatus != nil && !input.ProgramTermStatus.IsValid() {
-		return nil, fmt.Errorf("%w: invalid program term status %q", domain.ErrInvalidInput, *input.ProgramTermStatus)
-	}
 	if err := reservedFileField("logo_url", input.LogoURL); err != nil {
 		return nil, err
 	}
 	if err := validateRichText("description", input.Description); err != nil {
+		return nil, err
+	}
+	if err := validateProgramLinks(
+		programLink{"repo_link", input.RepoLink},
+		programLink{"website_url", input.WebsiteURL},
+		programLink{"code_of_conduct", input.CodeOfConduct},
+	); err != nil {
 		return nil, err
 	}
 	if input.Skills != nil {
@@ -766,7 +801,7 @@ func (s *ProgramService) Update(ctx context.Context, id string, input models.Pro
 			return nil, err
 		}
 		if s.projects == nil { // otherwise the logo is Project Service's, not the caller's
-			if err := validateHTTPURL(input.ProjectLogoURL); err != nil {
+			if err := validateHTTPURL("project_logo_url", input.ProjectLogoURL); err != nil {
 				return nil, err
 			}
 		}
@@ -874,17 +909,17 @@ func normalizeTaskTemplates(raw, current json.RawMessage) (json.RawMessage, erro
 	if err := json.Unmarshal(raw, &incoming); err != nil || incoming == nil {
 		return nil, fmt.Errorf("%w: task_templates must be an array of templates", domain.ErrInvalidInput)
 	}
-	var existing []taskTemplate
+	var existing []models.TaskTemplate
 	if len(current) > 0 {
 		if err := json.Unmarshal(current, &existing); err != nil {
 			return nil, fmt.Errorf("decode current task templates: %w", err)
 		}
 	}
-	customByName := make(map[string]templateFlag, len(existing))
+	customByName := make(map[string]models.TaskTemplateFlag, len(existing))
 	for _, template := range existing {
 		customByName[models.PrerequisiteKey(template.Name)] = template.Custom
 	}
-	templates := make([]taskTemplate, 0, len(incoming))
+	templates := make([]models.TaskTemplate, 0, len(incoming))
 	seen := make(map[string]struct{}, len(incoming))
 	for _, in := range incoming {
 		name := strings.TrimSpace(in.Name)
@@ -896,9 +931,9 @@ func normalizeTaskTemplates(raw, current json.RawMessage) (json.RawMessage, erro
 			return nil, fmt.Errorf("%w: task template name %q is used more than once", domain.ErrInvalidInput, name)
 		}
 		seen[key] = struct{}{}
-		template := taskTemplate{Name: name, Custom: customByName[key]}
+		template := models.TaskTemplate{Name: name, Custom: customByName[key]}
 		if in.Custom != nil {
-			template.Custom = templateFlag(*in.Custom)
+			template.Custom = models.TaskTemplateFlag(*in.Custom)
 		}
 		if in.Description != nil && strings.TrimSpace(*in.Description) != "" {
 			description := strings.TrimSpace(*in.Description)
@@ -981,7 +1016,7 @@ func decodePrerequisites(raw json.RawMessage) ([]models.PrerequisiteTemplate, er
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var templates []taskTemplate
+	var templates []models.TaskTemplate
 	if err := json.Unmarshal(raw, &templates); err != nil {
 		return nil, err
 	}
@@ -990,7 +1025,7 @@ func decodePrerequisites(raw json.RawMessage) ([]models.PrerequisiteTemplate, er
 		if strings.TrimSpace(t.Name) == "" {
 			continue
 		}
-		prerequisites = append(prerequisites, t.prerequisite())
+		prerequisites = append(prerequisites, prerequisiteFromTemplate(t))
 	}
 	return prerequisites, nil
 }

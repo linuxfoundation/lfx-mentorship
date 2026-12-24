@@ -342,6 +342,46 @@ func TestNotifyMentorInvited_UnknownInviterStillInvites(t *testing.T) {
 	}
 }
 
+func TestNotifyMentorInvitedByEmail(t *testing.T) {
+	f := newFixture()
+	f.n.NotifyMentorInvitedByEmail(context.Background(), "p1", " new.mentor@example.org ", "inviter", "tok+en/=")
+
+	sent := f.wait(t)
+	if len(sent) != 1 {
+		t.Fatalf("sent %d messages, want 1", len(sent))
+	}
+	msg := sent[0]
+	if msg.To != "new.mentor@example.org" || msg.Subject != "Ada Admin invited you to mentor Kernel <Dev>" {
+		t.Fatalf("to/subject = %q / %q", msg.To, msg.Subject)
+	}
+	signUpURL := testSelfServeURL + "/login?returnTo=%2Fmentorship%2Fmentor"
+	profileURL := testSelfServeURL + "/mentorship/mentor"
+	inviteURL := testSelfServeURL + "/mentorship/mentor/invites?token=tok%2Ben%2F%3D"
+	mustContain(t, "text", msg.Text,
+		"Hi there!\n\nAda Admin invited you to join the Kernel <Dev> mentorship program on LFX Mentorship as a mentor.",
+		"Step 1: Create your LF account\nSign up with this email address: new.mentor@example.org\n",
+		"Create LF Account: "+signUpURL+"\n",
+		"Step 2: Create your mentor profile\n",
+		"Create Mentor Profile: "+profileURL+"\n",
+		"Step 3: Accept the invitation\n",
+		"Respond to Invitation: "+inviteURL+"\n",
+		"This link does not expire.",
+	)
+	if strings.Contains(msg.Text, "username") {
+		t.Fatalf("an invitee with no LF account has no username to log in with:\n%s", msg.Text)
+	}
+	mustContain(t, "html", msg.HTML, "Kernel &lt;Dev&gt;", `href="`+signUpURL+`"`, ">Create LF Account</a>",
+		`href="`+profileURL+`"`, ">Create Mentor Profile</a>", `href="`+inviteURL+`"`, ">Respond to Invitation</a>")
+}
+
+func TestNotifyMentorInvitedByEmail_BlankAddressSendsNothing(t *testing.T) {
+	f := newFixture()
+	f.n.NotifyMentorInvitedByEmail(context.Background(), "p1", "  ", "inviter", "tok")
+	if sent := f.wait(t); len(sent) != 0 {
+		t.Fatalf("sent = %+v, want nothing", sent)
+	}
+}
+
 func TestNotifyMentorDeclined(t *testing.T) {
 	f := newFixture()
 	f.n.NotifyMentorDeclined(context.Background(), "p1", "mentor")
@@ -352,6 +392,32 @@ func TestNotifyMentorDeclined(t *testing.T) {
 	}
 	if !strings.Contains(sent[0].HTML, `href="`+testPublicSiteURL+`/programs/kernel-dev"`) {
 		t.Fatalf("html missing program link:\n%s", sent[0].HTML)
+	}
+}
+
+func TestNotifyMentorApproved(t *testing.T) {
+	f := newFixture()
+	f.n.NotifyMentorApproved(context.Background(), "p1", "mentor")
+
+	sent := f.wait(t)
+	if len(sent) != 1 || sent[0].To != "mentor@linuxfoundation.org" || sent[0].Subject != "Your mentor request for Kernel <Dev> was approved" {
+		t.Fatalf("sent = %+v", sent)
+	}
+	wantURL := testSelfServeURL + "/mentorship/mentor"
+	if !strings.Contains(sent[0].HTML, `href="`+wantURL+`"`) {
+		t.Fatalf("html missing Self Serve mentor link %s:\n%s", wantURL, sent[0].HTML)
+	}
+	if !strings.Contains(sent[0].HTML, "Hi Mo Mentor!") {
+		t.Fatalf("html missing greeting:\n%s", sent[0].HTML)
+	}
+	if !strings.Contains(sent[0].HTML, "Your request to participate as a mentor for the <strong>Kernel &lt;Dev&gt;</strong> mentorship program has been approved by the program administrator.") {
+		t.Fatalf("html missing body text:\n%s", sent[0].HTML)
+	}
+	if !strings.Contains(sent[0].Text, "View Program: "+wantURL) {
+		t.Fatalf("text missing Self Serve mentor link %s:\n%s", wantURL, sent[0].Text)
+	}
+	if !strings.Contains(sent[0].Text, "Your request to participate as a mentor for the Kernel <Dev> mentorship program has been approved by the program administrator.") {
+		t.Fatalf("text missing body text:\n%s", sent[0].Text)
 	}
 }
 
@@ -574,6 +640,8 @@ func TestNotify_LookupFailureSendsNothing(t *testing.T) {
 	f := newFixture()
 	f.n.NotifyMentorInvited(context.Background(), "missing", "mentor", "inviter", "tok")
 	f.n.NotifyMentorDeclined(context.Background(), "p1", "noaddr")
+	f.n.NotifyMentorApproved(context.Background(), "missing", "mentor")
+	f.n.NotifyMentorApproved(context.Background(), "p1", "noaddr")
 
 	if sent := f.wait(t); len(sent) != 0 {
 		t.Fatalf("sent = %+v", sent)
@@ -1259,7 +1327,7 @@ func TestNotifyMenteeGraduated(t *testing.T) {
 	msg := sent[0]
 	mustContain(t, "text", msg.Text,
 		time.Now().UTC().Format(dateLayout)+"\n\nTo Whom It May Concern:",
-		"certify that Mia Mentee successfully completed the Kernel <Dev> Program at The Linux Foundation from September 1, 2026 - November 30, 2026.",
+		"certify that Mia Mentee successfully completed the Kernel <Dev> Program at The Linux Foundation from September 2026 - November 2026.",
 		"Mia Mentee worked on the Kernel <Dev>, mentored by Mo Mentor, Ana Guide, quiet-mentor. A brief description of the Project they worked on is given below:",
 		"Work on <drivers>.",
 		"Sincerely,\nThe Linux Foundation Mentorship Team,\nThe Linux Foundation",
@@ -1306,6 +1374,111 @@ func TestNotifyMenteeGraduated_WithoutMentorsOrDescription(t *testing.T) {
 	mustContain(t, "text", sent[0].Text, "Mia Mentee worked on the Kernel <Dev>.\n\nMia Mentee learned")
 	if strings.Contains(sent[0].Text, "mentored by") || strings.Contains(sent[0].Text, "brief description") {
 		t.Fatalf("text = %s", sent[0].Text)
+	}
+}
+
+func TestNotifyMenteeGraduated_LinksPublicPageOnlyWhenItListsTheMentorship(t *testing.T) {
+	const line = "This mentorship is listed on Mia Mentee's public LFX Mentorship page: " + testPublicSiteURL + "/mentees/mentee"
+	for name, tc := range map[string]struct {
+		program models.ProgramStatus
+		term    models.ProgramTermStatus
+		linked  bool
+	}{
+		"published program, closed term":  {program: models.ProgramStatusPublished, term: models.ProgramTermStatusClosed, linked: true},
+		"published program, deleted term": {program: models.ProgramStatusPublished, term: models.ProgramTermStatusDeleted},
+		"hidden program":                  {program: models.ProgramStatusHidden, term: models.ProgramTermStatusClosed},
+		"archived program":                {program: models.ProgramStatusArchived, term: models.ProgramTermStatusClosed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture()
+			f.program.Status = tc.program
+			f.n.repos.Terms.(*termRepoStub).term.Status = tc.term
+
+			f.n.NotifyMenteeGraduated(context.Background(), "a1")
+
+			sent := f.wait(t)
+			if len(sent) != 1 {
+				t.Fatalf("sent = %+v", sent)
+			}
+			if tc.linked {
+				mustContain(t, "text", sent[0].Text, "any questions.\n\n"+line+"\n\nSincerely,")
+				mustContain(t, "html", sent[0].HTML, `<a href="`+testPublicSiteURL+`/mentees/mentee" target="_blank">`)
+				return
+			}
+			for _, body := range []string{sent[0].Text, sent[0].HTML} {
+				if strings.Contains(body, "/mentees/") {
+					t.Fatalf("letter links the public page:\n%s", body)
+				}
+			}
+			mustContain(t, "text", sent[0].Text, "any questions.\n\nSincerely,")
+		})
+	}
+}
+
+func TestSendMenteeGraduationLetter_SendsBeforeReturning(t *testing.T) {
+	f := newFixture()
+	f.program.Status = models.ProgramStatusPublished
+
+	if err := f.n.SendMenteeGraduationLetter(context.Background(), "a1"); err != nil {
+		t.Fatalf("SendMenteeGraduationLetter: %v", err)
+	}
+	f.sender.mu.Lock()
+	direct := slices.Clone(f.sender.sent)
+	f.sender.mu.Unlock()
+	if !slices.ContainsFunc(direct, func(m Message) bool { return m.To == "mentee@linuxfoundation.org" }) {
+		t.Fatalf("returned before the letter was sent: %+v", direct)
+	}
+
+	all := byRecipient(f.waitAll(t))
+	if len(all) != 2 {
+		t.Fatalf("sent = %+v, want the letter and its copy", all)
+	}
+	letter := all["mentee@linuxfoundation.org"]
+	if letter.Subject != "Congratulations! You have graduated from Kernel <Dev> mentorship program." {
+		t.Fatalf("letter = %+v", letter)
+	}
+	mustContain(t, "text", letter.Text,
+		time.Now().UTC().Format(dateLayout)+"\n\nTo Whom It May Concern:",
+		"from September 2026 - November 2026.",
+		testPublicSiteURL+"/mentees/mentee",
+	)
+	if copied := all[testCopyInbox]; copied.Subject != copySubjectPrefix+"mentee@linuxfoundation.org] "+letter.Subject {
+		t.Fatalf("copy = %+v", copied)
+	}
+}
+
+func TestSendMenteeGraduationLetter_ReportsFailures(t *testing.T) {
+	t.Run("send fails", func(t *testing.T) {
+		f := newFixture()
+		f.sender.failFor = map[string]bool{"mentee@linuxfoundation.org": true}
+		err := f.n.SendMenteeGraduationLetter(context.Background(), "a1")
+		if !errors.Is(err, domain.ErrUpstreamUnavailable) || !errors.Is(err, ErrRejected) {
+			t.Fatalf("err = %v, want ErrUpstreamUnavailable wrapping ErrRejected", err)
+		}
+		f.wait(t)
+	})
+	t.Run("mentee has no email", func(t *testing.T) {
+		f := newFixture()
+		f.users.users["mentee"].Email = nil
+		err := f.n.SendMenteeGraduationLetter(context.Background(), "a1")
+		if err == nil || errors.Is(err, domain.ErrUpstreamUnavailable) {
+			t.Fatalf("err = %v, want a build error", err)
+		}
+		if all := f.waitAll(t); len(all) != 0 {
+			t.Fatalf("sent = %+v, want nothing", all)
+		}
+	})
+}
+
+func TestSendMenteeGraduationLetter_SuppressedRecipient(t *testing.T) {
+	f := newFixture()
+	f.n.allowedRecipients = recipientSet([]string{"someone-else@linuxfoundation.org"})
+
+	if err := f.n.SendMenteeGraduationLetter(context.Background(), "a1"); err != nil {
+		t.Fatalf("SendMenteeGraduationLetter: %v", err)
+	}
+	if sent := f.wait(t); len(sent) != 0 {
+		t.Fatalf("sent = %+v, want the letter suppressed", sent)
 	}
 }
 

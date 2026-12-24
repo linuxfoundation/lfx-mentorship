@@ -137,8 +137,9 @@ Mentorship-owned flows. Global approver-team membership uses the
 `mentorship_approver_team:global` object and `member` relation. Project-wide
 `mentorship_program_admin` membership is owned and emitted by Project Service.
 
-Global approver roster management is restricted to the platform-issued
-`manage:mentorship:approvers` scope. Project-wide program-admin storage and
+The global approver roster has no API; it is written only by the
+`approver-admin` sync Job from `approverTeam.members` in Helm values.
+Project-wide program-admin storage and
 assignment are owned by Project Service; Mentorship consumes the inherited
 `project#mentorship_program_admin` relation and does not write competing
 project-level role tuples.
