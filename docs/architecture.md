@@ -203,7 +203,8 @@ Service directly, with no token. The API treats any request with no `Authorizati
 anonymous: routes that need a user answer `401`, and public routes return published programs and
 publicly listable profiles only (an unpublished program is a `404`). No NetworkPolicy limits who
 in the cluster can do the same. Planned: the public site calls the gateway, the API refuses
-requests that carry no Heimdall JWT, and a NetworkPolicy admits only the gateway.
+requests that carry no Heimdall JWT, and a NetworkPolicy admits only the gateway
+([#225](https://github.com/linuxfoundation/lfx-mentorship/issues/225)).
 
 **The path prefix is interim.** Paths start with `/mentorship/v1`, with generic entity names
 beneath it (`/programs`, `/applications`, `/tasks`). The target naming is a platform decision
@@ -500,8 +501,8 @@ sequenceDiagram
 | Expiry | None. The link works only while the invitation is open. After an accept, a decline, a revoke or a removal it answers `400` |
 | Revocation | The Program Admin revokes or removes the invitation. Rotating `MENTOR_INVITE_SECRET` voids every open link at once |
 | Who can send | A caller with `writer` on a published program. A program is published only after LF staff approve it |
-| Limits on sending | One open invitation per person or address per program. Every email goes through email-service at a capped send rate and is copied to a staff inbox. Inviting again resends the email, and there is no cooldown on that today (see [Open decisions](#open-decisions)) |
-| Finding the invitee | Today the picker (`GET /programs/{id}/mentor-candidates`, `writer` on a published program) returns the LF username, name and picture of Mentorship users whose name or username matches, and of the LF account whose username or verified email is exactly the search text. That last part tells an admin whether an LF account exists. Planned: the lookup no longer answers for accounts outside Mentorship; the admin invites an exact email address or LF username and learns about the account only from the invitation itself |
+| Limits on sending | One open invitation per person or address per program. Every email goes through email-service at a capped send rate and is copied to a staff inbox. Inviting again resends the email. There is no cooldown on that, and no cap on how many people one program invites. This is an accepted risk: only a Program Admin of a program that LF staff approved can send, the email is a fixed template, and it names the admin who sent it. The contact form and the completion letter do have a cooldown, because any mentee can use them |
+| Finding the invitee | Today the picker (`GET /programs/{id}/mentor-candidates`, `writer` on a published program) returns the LF username, name and picture of Mentorship users whose name or username matches, and of the LF account whose username or verified email is exactly the search text. The first part reaches every Mentorship user, applicants included. The second tells an admin whether an LF account exists. Planned ([#540](https://github.com/linuxfoundation/lfx-mentorship/issues/540)): the picker searches only the public mentor directory; for anyone else the admin invites an exact email address or LF username and learns about the account only from the invitation itself |
 | Partial failure: the email is not sent | The invitation exists and shows as invited. The admin invites again to resend |
 | Partial failure: auth-service is down | An email invitation cannot be accepted and answers `503`. Nothing changes, and the invitee tries again later |
 | Partial failure: the tuple is late | The mentor is approved in one transaction together with the outbox marker. Until fga-sync applies it, the gateway denies the mentor's routes. The outbox rules above apply |
@@ -611,12 +612,12 @@ Platform capabilities and how Mentorship uses them:
 
 | Change | Tracking |
 |---|---|
-| The public site reads through the gateway; the API refuses requests with no Heimdall JWT; a NetworkPolicy admits only the gateway | [lfx-v2-argocd#1852](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1852) and [lfx-v2-argocd#1853](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1853) for dev. The same two changes for prod, the site's handling of a `403` from the gateway, and the API change are not filed yet |
+| The public site reads through the gateway, and the API refuses requests with no Heimdall JWT. A NetworkPolicy that admits only the gateway follows, as defence in depth | [#225](https://github.com/linuxfoundation/lfx-mentorship/issues/225), with [lfx-v2-argocd#1852](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1852) and [lfx-v2-argocd#1853](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1853) for dev |
 | Approvers become a platform team | [#448](https://github.com/linuxfoundation/lfx-mentorship/issues/448) |
 | Program change history through the platform's resource history | [#494](https://github.com/linuxfoundation/lfx-mentorship/issues/494) |
 | User rows refresh on `lfx.user_profile.updated` | [#436](https://github.com/linuxfoundation/lfx-mentorship/issues/436) |
-| Lists that depend on the caller move to query-service | Not scheduled |
-| The mentor picker stops answering for LF accounts outside Mentorship | Not scheduled |
+| Lists that depend on the caller move to query-service | [#541](https://github.com/linuxfoundation/lfx-mentorship/issues/541). The scope is agreed with the architecture team first |
+| The mentor picker searches only the public mentor directory | [#540](https://github.com/linuxfoundation/lfx-mentorship/issues/540) |
 
 ## Open decisions
 
@@ -624,6 +625,5 @@ Platform capabilities and how Mentorship uses them:
 |---|---|
 | API path naming | The `/mentorship/v1` prefix is interim. The target is either entity paths at the API root with globally unique names (`/mentorship_programs/{uid}`) or a product prefix. This service follows the platform rule once it is set |
 | Tasks as their own type | A task's access is fully expressed by its application today. Folding tasks into the application would key the task routes by the application, check the application's relations, and remove the task tuples |
-| Cooldown on resending a mentor invitation | The contact form and the completion letter have one. Invitations do not |
 | A third guard on the local authentication bypass | The binary could refuse the bypass whenever Heimdall validation is configured, which every deployed environment does |
 | Logo upload authorization | It is checked in the service today because of tuple delay after a create. It returns to a gateway check once a new program's tuples arrive reliably before the upload |
