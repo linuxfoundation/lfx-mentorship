@@ -99,7 +99,8 @@ export interface Program {
   mentees: ProgramMentee[];
   mentors: ProgramMember[];
   sponsors: ProgramSponsor[];
-  isPaid?: boolean;
+  /** The Program Admin's "This program pays a stipend" answer; false when not answered. */
+  isPaid: boolean;
 }
 
 export interface ProgramsListResponse {

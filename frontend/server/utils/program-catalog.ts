@@ -178,7 +178,7 @@ export function mapCatalogItemToProgram(item: ProgramCatalogItem): Program {
     mentees: [],
     mentors: (item.mentors ?? []).map(mapMentor),
     sponsors: [],
-    isPaid: item.is_paid,
+    isPaid: item.is_paid === true,
   });
 }
 
