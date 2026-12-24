@@ -202,6 +202,9 @@ type ApplicationProgram struct {
 	Slug        string  `json:"slug"`
 	LogoURL     *string `json:"logo_url,omitempty"`
 	ProjectName *string `json:"project_name,omitempty"`
+	// IsPaid is the program's "This program pays a stipend" answer; Self Serve shows the
+	// Stipend tab to its accepted and graduated mentees.
+	IsPaid bool `json:"is_paid"`
 }
 type ApplicationTerm struct {
 	ID                   string            `json:"id"`

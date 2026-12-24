@@ -2045,6 +2045,15 @@ An application represents a mentee's (or mentor's) request to join a specific pr
 
 **`tasks_submitted`**: Automatically set to `true` by the system when all `prerequisite` tasks on this application reach `submitted` or `complete`.
 
+**`program` and `term`**: `GET /v1/me/applications` also embeds the application's program and term:
+
+```json
+"program": { "id": "uuid", "name": "Kubernetes Contributors", "slug": "kubernetes-contributors", "logo_url": "https://...", "project_name": "Kubernetes", "is_paid": true },
+"term":    { "id": "uuid", "name": "Spring 2026", "status": "open", "start_date": "...", "end_date": "...", "application_start_date": "...", "application_end_date": "..." }
+```
+
+`is_paid` is the program's "This program pays a stipend" answer.
+
 ### Endpoints
 
 #### `GET /v1/program-terms/{id}/applications` 🔒
