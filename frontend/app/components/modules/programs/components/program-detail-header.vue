@@ -145,9 +145,11 @@ SPDX-License-Identifier: MIT
               {{ formatProgramDate(applicationDate(term).at!) }}
             </dd>
           </div>
+          <!-- Only a paid program mentions a stipend: an unpaid one says nothing, as "No" can also mean nobody was asked. -->
           <div
-            v-if="isAccepting"
+            v-if="isAccepting && program.isPaid"
             class="flex flex-col gap-1"
+            data-testid="program-detail-stipend"
           >
             <dt class="text-xxs text-neutral-500">Stipend</dt>
             <dd class="text-xs text-neutral-900">Amount determined by mentee location</dd>

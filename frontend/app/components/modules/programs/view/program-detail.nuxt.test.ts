@@ -50,6 +50,7 @@ function program(id: string, overrides: Partial<Program> = {}): Program {
     mentees: [],
     mentors: [{ id: 'm1', name: 'Grace Hopper' }],
     sponsors: [],
+    isPaid: false,
     ...overrides,
   };
 }
@@ -271,6 +272,21 @@ describe('ProgramDetailHeader', () => {
     expect(text).toContain('Previous Term');
     expect(text).toContain('Spring 2026');
     expect(text).not.toContain('Fall 2025');
+  });
+
+  it('shows the stipend line only for a paid program that accepts applications', async () => {
+    const stipend = async (overrides: Partial<Program>) => {
+      const wrapper = await mountSuspended(ProgramDetailHeader, {
+        props: { program: program('stipend', overrides) },
+      });
+      return wrapper.find('[data-testid="program-detail-stipend"]');
+    };
+
+    const paid = await stipend({ isPaid: true });
+    expect(paid.exists()).toBe(true);
+    expect(paid.text()).toContain('Amount determined by mentee location');
+    expect((await stipend({ isPaid: false })).exists()).toBe(false);
+    expect((await stipend({ isPaid: true, activeTerms: [] })).exists()).toBe(false);
   });
 
   it('shows a newer term whose applications have not opened as upcoming', async () => {

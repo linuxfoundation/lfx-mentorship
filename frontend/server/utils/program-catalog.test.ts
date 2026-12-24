@@ -48,7 +48,13 @@ describe('mapCatalogItemToProgram', () => {
       status: 'completed',
       ciiProjectId: undefined,
       codeOfConduct: undefined,
+      isPaid: false,
     });
+  });
+
+  it('passes the stipend answer through, reading anything but true as unpaid', () => {
+    expect(mapCatalogItemToProgram(item({ is_paid: true })).isPaid).toBe(true);
+    expect(mapCatalogItemToProgram(item({ is_paid: false })).isPaid).toBe(false);
   });
 
   it('maps the owning project to the foundation, and leaves it empty without one', () => {
