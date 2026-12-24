@@ -9,8 +9,8 @@
 --
 -- The rule: a published or hidden program whose terms have all ended is paid
 -- when the Ledger shows money paid out for it (program_funding_stats
--- .amount_spent > 0). In the prod replica on 2026-12-24 that was 1,121
--- published programs (2 of them have no term) and 41 hidden ones.
+-- .amount_spent > 0). In the prod replica synced on 2026-12-23 that was
+-- 1,121 published programs (2 of them have no term) and 41 hidden ones.
 --
 --   * Hidden programs follow the same rule: they have no public page, but
 --     their accepted and graduated mentees would get the Stipend tab, and a
@@ -23,7 +23,7 @@
 --   * Only false values change, so a second run, or a program a Program Admin
 --     has already marked, changes nothing. Nothing is set back to false.
 --   * As a guard, the transaction rolls back if the rule would mark a program
---     with "unpaid" in its name. None matched on 2026-12-15.
+--     with "unpaid" in its name. None matched in the same replica.
 --
 -- Dry run, the default. It prints the counts before and after, the programs
 -- left to their Program Admins, and the number of programs marked, and rolls
@@ -53,12 +53,15 @@
 BEGIN;
 SET LOCAL search_path TO mentorship;
 
--- The API keeps serving while this runs, so programs is locked first: an
--- answer a Program Admin saves between the snapshot below and the update
--- would otherwise be overwritten. Writes wait until the end; reads continue.
--- The timeout keeps this from queueing the API behind a long transaction.
+-- The API keeps serving while this runs, so both tables are locked first,
+-- in the order the API locks them (program, then term). Otherwise an answer
+-- a Program Admin saves, or a term end date moved later, between the
+-- snapshots below and the update would be overwritten or missed: a term
+-- update that changes only dates does not lock its program. Writes wait
+-- until the end; reads continue. The timeout keeps this from queueing the
+-- API behind a long transaction.
 SET LOCAL lock_timeout = '5s';
-LOCK TABLE programs IN EXCLUSIVE MODE;
+LOCK TABLE programs, program_terms IN EXCLUSIVE MODE;
 
 -- A term counts as running until its end date has passed; one with no end
 -- date never ends.
