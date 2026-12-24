@@ -93,10 +93,16 @@ func TestE2EMenteeJourney(t *testing.T) {
 
 	t.Run("the applicant sees their application", func(t *testing.T) {
 		var mine struct {
-			Data []application `json:"data"`
+			Data []struct {
+				application
+				Program struct {
+					IsPaid bool `json:"is_paid"`
+				} `json:"program"`
+			} `json:"data"`
 		}
 		mentee.mustJSON(t, http.MethodGet, "/me/applications?role=mentee&status=pending", nil, http.StatusOK, &mine)
-		if len(mine.Data) != 1 || mine.Data[0].ID != app.ID {
+		// The program was enrolled as paying a stipend (enrollmentBody).
+		if len(mine.Data) != 1 || mine.Data[0].ID != app.ID || !mine.Data[0].Program.IsPaid {
 			t.Fatalf("my applications: %+v", mine)
 		}
 		mentee.call(t, http.MethodGet, "/me/applications?limit=x", nil).expect(http.StatusBadRequest)

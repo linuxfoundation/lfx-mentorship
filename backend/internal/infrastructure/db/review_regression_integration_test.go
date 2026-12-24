@@ -166,7 +166,7 @@ func TestApplicationRepositoryIntegration_ListByUserReturnsProjectName(t *testin
 	fixture := seedIntegrationFixture(t, pool)
 	ctx := context.Background()
 	projectName, logoURL := "Fixture Project", "https://example.com/program.svg"
-	if _, err := pool.Exec(ctx, `UPDATE programs SET lf_project_name = $2, logo_url = $3 WHERE id = $1`, fixture.ProgramID, projectName, logoURL); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE programs SET lf_project_name = $2, logo_url = $3, is_paid = true WHERE id = $1`, fixture.ProgramID, projectName, logoURL); err != nil {
 		t.Fatalf("set program project metadata: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO applications (id, program_term_id, user_id, role, status) VALUES ('00000000-0000-0000-0000-000000000070', $1, $2, 'mentee', 'pending')`, fixture.OpenTerm, fixture.UserID); err != nil {
@@ -186,6 +186,9 @@ func TestApplicationRepositoryIntegration_ListByUserReturnsProjectName(t *testin
 	}
 	if program.LogoURL == nil || *program.LogoURL != logoURL {
 		t.Errorf("program.logo_url = %v, want %q", program.LogoURL, logoURL)
+	}
+	if !program.IsPaid {
+		t.Error("program.is_paid = false, want true")
 	}
 	if apps[0].Term.ID != fixture.OpenTerm {
 		t.Errorf("term.id = %q, want %q", apps[0].Term.ID, fixture.OpenTerm)
