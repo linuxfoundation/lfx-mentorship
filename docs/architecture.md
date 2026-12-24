@@ -115,7 +115,7 @@ flowchart LR
     api -->|"NATS request lfx.access_check.*,<br/>no client credential"| fgasync
     fgasync -->|"writes tuples"| openfga
     api -->|"NATS JetStream lfx.index.*,<br/>service token in the message"| indexer
-    api -.->|"audited index messages,<br/>Heimdall-minted service token"| indexer
+    api -.->|"audited index messages,<br/>Heimdall-issued service token"| indexer
     indexer -->|"search documents"| query
     ssui -.->|"HTTPS, user's access token,<br/>results filtered by OpenFGA"| query
     api -->|"NATS request lfx.projects-api.*,<br/>no client credential"| project
@@ -161,7 +161,7 @@ The service has no webhooks and consumes no events today.
 | fga-sync | Publishes access tuples | NATS JetStream `lfx.fga-sync.update_access`, `.delete_access`, `.member_put`, `.member_remove` | No client credential | Exists |
 | fga-sync | Asks whether a user holds a relation | NATS request/reply `lfx.access_check.request`, `lfx.access_check.read_tuples` | No client credential | Exists |
 | indexer-service | Publishes search documents | NATS JetStream `lfx.index.mentorship_program`, `lfx.index.mentorship_application`, `lfx.index.mentorship_task` | A service token in each message | Exists |
-| indexer-service | Publishes the change history of programs, terms and members | NATS JetStream, audited index messages | A short-lived service token that Heimdall mints for `lfx-mentorship@clients` | Planned |
+| indexer-service | Publishes the change history of programs, terms and members | NATS JetStream, audited index messages | A Heimdall-issued token for `lfx-mentorship@clients`, read from a mounted file. What issues and refreshes it is not agreed yet | Planned |
 | project-service | Reads the slug, name and logo of a program's project, and a project's sub-projects | NATS request/reply `lfx.projects-api.get_slug`, `.get_name`, `.get_logo`, `.list_projects` | No client credential | Exists |
 | auth-service | Looks up one LF account by username or by verified email | NATS request/reply `lfx.auth-service.user_metadata.read`, `.user_emails.read`, `.email_to_username` | No client credential | Exists |
 | email-service | Sends every email | NATS request/reply `lfx.email-service.send_email` | No client credential | Exists |
@@ -268,8 +268,10 @@ Notes on the model:
   ([#448](https://github.com/linuxfoundation/lfx-mentorship/issues/448)).
 - **LF staff reach programs through the project, not through a grant on each object.** A program
   takes `writer` and `auditor` from the `writer_guard` and `auditor_guard` of its own project,
-  which is where the platform's global teams are granted. Applications and tasks take theirs from
-  the program. This is an exception to granting global teams on every object, for two reasons.
+  which is where the platform's global teams are granted. Only write access goes further down: a
+  program's `writer` manages its applications and their tasks. The project's auditors and the
+  approvers can read a program, but not its applications or tasks. This is an exception to
+  granting global teams on every object, for two reasons.
   The hop from an object to its own project is the one the platform's other project children use
   (committees, meetings, votes, surveys). And there are about 76,000 applications and 254,000
   tasks: a team grant on each would add a tuple per object and a full republish whenever a team
@@ -366,8 +368,10 @@ in the binary is an [open decision](#open-decisions).
 ## Outbound credentials
 
 Every outbound call uses the service's own authority. The service never forwards a user's token:
-the Heimdall JWT is valid for this service only and stops here. A user's identity leaves the
-service in one place, the access check, which names the user in the question (`user:{lfid}`).
+the Heimdall JWT is valid for this service only and stops here. User data still leaves the
+service, as data and never as a credential: LF usernames in tuples and access checks, a username
+or an email address in auth-service lookups, the recipient's address and names in emails, and user
+IDs in index documents.
 
 | Credential | Used for | What it allows | How it reaches the service | Rotation |
 |---|---|---|---|---|
@@ -379,9 +383,10 @@ service in one place, the access check, which names the user in the question (`u
 | None | NATS | The platform's NATS accepts any connection from inside the cluster, so this service can publish or request on any subject. That holds for every service on the platform | — | — |
 | None | Crowdfunding API, Heimdall JWKS, Datadog agent | Public or in-cluster reads and telemetry | — | — |
 
-The planned change history relay does not use a stored token. It asks Heimdall for a short-lived
-token for `lfx-mentorship@clients` each time it needs one
-([#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506)).
+The planned change history relay will present a Heimdall-issued token for
+`lfx-mentorship@clients`, which it reads from a mounted file at each delivery. What issues and
+refreshes that token is not agreed with the platform team yet
+([#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506)). The service will not hold the Heimdall signing key.
 
 ## Flows
 
@@ -518,10 +523,12 @@ platform ones.
 | `applications`, `tasks` | Reviewer notes and evaluations; the keys of submitted files |
 | `mentorship_approver_team_members` | The approvers' LF usernames |
 | `program_funding_stats` | None. A cache of Ledger totals, rebuilt every hour |
-| Outboxes and send logs: `fga_outbox`, `index_outbox`, `object_deletions`, `audit_outbox`, the contact and completion-letter send logs | LF usernames in markers. The stored `authorization` header is redacted |
+| Outboxes, relay bookkeeping and send logs: `fga_outbox`, `index_outbox`, `object_deletions`, `audit_outbox`, `audit_resource_revisions`, `audit_program_refreshes`, `contact_message_sends`, `completion_letter_sends` | LF usernames in markers, and copies of index documents waiting to be sent. The stored `authorization` header is redacted. The `audit_*` tables belong to the planned change history, which is switched off |
 | `quarantined_tasks` | Imported legacy tasks with no matching application. No route serves them |
 
-Not stored: passwords, Auth0 tokens, Heimdall JWTs, payment data and resumes.
+Not stored: passwords, Auth0 tokens, Heimdall JWTs and payment data. A profile has no resume
+field. A resume that a program asks for as a prerequisite is a task file in the attachments
+bucket.
 
 Deletion:
 
@@ -604,7 +611,7 @@ Platform capabilities and how Mentorship uses them:
 
 | Change | Tracking |
 |---|---|
-| The public site reads through the gateway; the API refuses requests with no Heimdall JWT; a NetworkPolicy admits only the gateway | [lfx-v2-argocd#1852](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1852), [lfx-v2-argocd#1853](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1853) |
+| The public site reads through the gateway; the API refuses requests with no Heimdall JWT; a NetworkPolicy admits only the gateway | [lfx-v2-argocd#1852](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1852) and [lfx-v2-argocd#1853](https://github.com/linuxfoundation/lfx-v2-argocd/pull/1853) for dev. The same two changes for prod, the site's handling of a `403` from the gateway, and the API change are not filed yet |
 | Approvers become a platform team | [#448](https://github.com/linuxfoundation/lfx-mentorship/issues/448) |
 | Program change history through the platform's resource history | [#494](https://github.com/linuxfoundation/lfx-mentorship/issues/494) |
 | User rows refresh on `lfx.user_profile.updated` | [#436](https://github.com/linuxfoundation/lfx-mentorship/issues/436) |
