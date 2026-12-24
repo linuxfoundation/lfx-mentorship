@@ -1093,12 +1093,13 @@ The backend reads the project's slug, name, and logo from Project Service by `pr
     { "name": "Contribution PR", "description": "...", "required": true, "requireFile": false, "dueDate": null }
   ],
   "termsAccepted":    true,                                   // required; must be true
-  "acceptMentorRequests": false                               // optional; "Accept mentor requests", default false
+  "acceptMentorRequests": false,                              // optional; "Accept mentor requests", default false
+  "isPaid":           true                                    // required; "This program pays a stipend", true or false
 }
 ```
 
 **Response** `201` → `<Program>`  
-**Errors** `400` (including a `projectId` with no Project Service project, two required prerequisites with the same name ignoring case, or a link that is not an absolute `http(s)` URL, such as `github.com/org/repo` without `https://`; the message names the field, for example `repositoryUrl must be an absolute http(s) URL`), `409` (duplicate name or slug), `503` (Project Service unavailable)
+**Errors** `400` (including a missing or `null` `isPaid`, a `projectId` with no Project Service project, two required prerequisites with the same name ignoring case, or a link that is not an absolute `http(s)` URL, such as `github.com/org/repo` without `https://`; the message names the field, for example `repositoryUrl must be an absolute http(s) URL`), `409` (duplicate name or slug), `503` (Project Service unavailable)
 
 ---
 
@@ -1118,6 +1119,7 @@ Update program fields. Status cannot be changed here: a body with `status` retur
   "lfid":        "alice", // the program's creator: set while empty; once set, the same LFID in any case is kept and another is a 400
   "skills":      ["Go", "Kubernetes"],
   "accept_mentor_requests": true, // the "Accept mentor requests" setting
+  "is_paid":     true, // "This program pays a stipend"; omitted keeps the saved answer
   "terms": [
     {
       "id":                     "b3c1...",
