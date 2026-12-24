@@ -2,7 +2,7 @@
 title: Enroll a Program
 description: How a Program Admin enrolls a Linux Foundation project's mentorship program, and what each step of the form asks for.
 tags: [program-admin, enroll, program, review, prerequisites]
-last_updated: 2026-12-16
+last_updated: 2026-12-24
 display_order: 5
 intercom_collection: LFX Mentorship
 ---
@@ -24,8 +24,10 @@ Enrollment is a three-step form in the LFX Admin area. Gather these before you s
 | Step                   | What it asks for                                                                                                                                                                                                                                                          |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **1. Program Details** | Program name, program description, Code of Conduct URL, the Linux Foundation project, repository and website URLs, program logo, technologies, CII (Core Infrastructure Initiative) Best Practices project ID. You can import details from a program you have run before. |
-| **2. Program Setup**   | Required and desirable skills, custom term dates, non-technical interest areas, program terms, and **Accept mentor requests**. Mentors are invited later, once the program is approved.                                                                                   |
+| **2. Program Setup**   | Required and desirable skills, custom term dates, non-technical interest areas, program terms, **Accept mentor requests**, and **This program pays a stipend**. Mentors are invited later, once the program is approved.                                                  |
 | **3. Prerequisites**   | What candidates must complete to qualify: resume, participation permission, terms and conditions, cover letter topics, coding challenge, school enrollment verification, and any custom prerequisites. Plus the platform terms.                                           |
+
+**This program pays a stipend** must be answered Yes or No before you can submit; nothing is selected for you. Answer Yes if the program's mentees are paid a stipend. You can change the answer later by editing the program.
 
 ## Steps
 
