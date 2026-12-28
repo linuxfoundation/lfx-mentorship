@@ -111,6 +111,7 @@ func (r *termRepoStub) GetByID(context.Context, string) (*models.ProgramTerm, er
 
 type memberRepoStub struct {
 	domain.ProgramMemberRepository
+	mu            sync.Mutex // guards the recorded filters: notifications run at the same time
 	members       []*models.ProgramMember
 	filters       []models.ProgramMemberFilter
 	mentors       []*models.ProgramMentorManagementRow
@@ -121,14 +122,18 @@ type memberRepoStub struct {
 }
 
 func (r *memberRepoStub) ListByProgram(_ context.Context, _ string, filter models.ProgramMemberFilter) ([]*models.ProgramMember, *models.PaginationMeta, error) {
+	r.mu.Lock()
 	r.filters = append(r.filters, filter)
+	r.mu.Unlock()
 	start := min(filter.Offset, len(r.members))
 	end := min(start+filter.Limit, len(r.members))
 	return r.members[start:end], &models.PaginationMeta{Total: len(r.members), Limit: filter.Limit, Offset: filter.Offset}, nil
 }
 
 func (r *memberRepoStub) ListMentorManagement(_ context.Context, _ string, filter models.ProgramMemberFilter) ([]*models.ProgramMentorManagementRow, *models.PaginationMeta, error) {
+	r.mu.Lock()
 	r.mentorFilters = append(r.mentorFilters, filter)
+	r.mu.Unlock()
 	start := min(filter.Offset, len(r.mentors))
 	end := min(start+filter.Limit, len(r.mentors))
 	return r.mentors[start:end], &models.PaginationMeta{Total: len(r.mentors), Limit: filter.Limit, Offset: filter.Offset}, nil

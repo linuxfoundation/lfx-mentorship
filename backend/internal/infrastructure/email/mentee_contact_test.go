@@ -103,6 +103,18 @@ func TestSendMenteeContactMessage_MentorsOnly(t *testing.T) {
 	}
 }
 
+// A name is capped before its role is added, so the role of a recipient with a long name still shows.
+func TestSendMenteeContactMessage_CapsEachListedName(t *testing.T) {
+	f := contactFixture()
+	f.users.users["mentor"].Name = strPtr(strings.Repeat("x", maxEmailNameLength+1))
+
+	if _, err := f.n.SendMenteeContactMessage(context.Background(), contactMessage(true, "mentor")); err != nil {
+		t.Fatalf("SendMenteeContactMessage: %v", err)
+	}
+	msg := byRecipient(f.waitAll(t))["admin1@linuxfoundation.org"]
+	mustContain(t, "text", msg.Text, "Also Sent To: "+strings.Repeat("x", maxEmailNameLength-1)+"… (Mentor), Program Admin\n")
+}
+
 func TestSendMenteeContactMessage_OneEmailPerAddress(t *testing.T) {
 	f := contactFixture()
 	// The mentor is also a Program Admin of the program.
