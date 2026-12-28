@@ -23,7 +23,12 @@ func TestCleanName(t *testing.T) {
 		"hthttps://tps://evil.test": "evil.\u200btest",
 		"Ada\r\nBcc:\tx":            "Ada Bcc: x",
 		"":                          "",
-		"https:https:////1.2.3.4/x": "https: //1.2.3.4/x",
+		"https:https:////1.2.3.4/x": "https: //1.\u200b2.\u200b3.\u200b4/x",
+		"http://192.168.10.1/login": "192.\u200b168.\u200b10.\u200b1/login",
+		"evil。test":                 "evil。\u200btest",
+		"evil．test":                 "evil．\u200btest",
+		"evil｡test":                 "evil｡\u200btest",
+		"1。2。3。4":                   "1。\u200b2。\u200b3。\u200b4",
 		"evil.भारत":                 "evil.\u200bभारत",
 		"Ada\u202Eevil":             "Ada evil",
 	} {
@@ -68,6 +73,39 @@ func TestNotify_StoredNamesAreNotLinks(t *testing.T) {
 		}
 	}
 	mustContain(t, "review text", byRecipient(sent)[testReviewInbox].Text, "by Click user."+linkBreak+"evil."+linkBreak+"test (mentor@linuxfoundation.org)")
+}
+
+// A long program name must not push the outcome out of the subject, in the email or in its copy.
+func TestNotify_LongProgramNameKeepsOutcomeInSubject(t *testing.T) {
+	for outcome, notify := range map[string]func(*Notifier){
+		" was approved": func(n *Notifier) { n.NotifyMentorApproved(context.Background(), "p1", "mentor") },
+		" was declined": func(n *Notifier) { n.NotifyMentorDeclined(context.Background(), "p1", "mentor") },
+	} {
+		f := newFixture()
+		f.program.Name = strings.Repeat("x", maxEmailNameLength)
+
+		notify(f.n)
+
+		originals, copies := copiesByOriginal(t, f.waitAll(t))
+		want := "Your mentor request for " + strings.Repeat("x", maxSubjectNameLength-1) + "…" + outcome
+		if got := originals["mentor@linuxfoundation.org"].Subject; got != want {
+			t.Errorf("subject = %q, want %q", got, want)
+		}
+		if got := copies["mentor@linuxfoundation.org"].Subject; got != want {
+			t.Errorf("copy subject = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestCopies_CapsSubjectWithPrefix(t *testing.T) {
+	n := &Notifier{copyInbox: testCopyInbox}
+
+	got := n.copies([]Message{{To: "mentor@linuxfoundation.org", Subject: strings.Repeat("x", maxSubjectLength)}})
+
+	if len(got) != 1 || utf8.RuneCountInString(got[0].Subject) != maxSubjectLength {
+		t.Fatalf("copies = %+v, want one with a subject of %d characters", got, maxSubjectLength)
+	}
+	mustContain(t, "copy subject", got[0].Subject, "[Sent to mentor@linuxfoundation.org] xxx")
 }
 
 func TestWithCleanNames_CleansEveryName(t *testing.T) {

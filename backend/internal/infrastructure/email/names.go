@@ -15,7 +15,10 @@ const (
 	// maxEmailNameLength caps a program's or person's name in an email, in characters. It matches
 	// the cap on stored names, so it mostly shortens names stored before that cap.
 	maxEmailNameLength = 255
-	// maxSubjectLength caps a subject, in characters; one that holds two long names passes it.
+	// maxSubjectNameLength caps a name inside a subject, in characters, so the wording around it,
+	// such as "was approved", is never cut off.
+	maxSubjectNameLength = 100
+	// maxSubjectLength caps a whole subject, in characters, with the prefix on a copy included.
 	maxSubjectLength = 255
 )
 
@@ -25,12 +28,16 @@ const linkBreak = "\u200b"
 
 var (
 	urlSchemePattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://`)
+	// dotPattern matches a dot and the three characters browsers also read as one in a host.
+	dotPattern = regexp.MustCompile(`[.。．｡]`)
 	// The second character may be a combining mark, as in the domain .भारत.
-	domainDotPattern = regexp.MustCompile(`\.(\pL[\pL\pM])`)
+	domainDotPattern = regexp.MustCompile(`([.。．｡])(\pL[\pL\pM])`)
+	ipv4Pattern      = regexp.MustCompile(`\d{1,3}(?:[.。．｡]\d{1,3}){3}`)
 )
 
 // unlink makes user-written text safe to mail from the platform's own address: it turns control
-// characters into spaces, drops URL schemes, and breaks domains so mail clients do not link them.
+// characters into spaces, drops URL schemes, and breaks domains and IPv4 addresses so mail clients
+// do not link them.
 // The service layer rejects new names with a URL, but not bare domains, and older rows may hold either.
 func unlink(s string) string {
 	s = strings.Map(func(r rune) rune {
@@ -41,7 +48,10 @@ func unlink(s string) string {
 	}, s)
 	// A space, so the text on either side cannot join into another scheme.
 	s = urlSchemePattern.ReplaceAllString(s, " ")
-	s = domainDotPattern.ReplaceAllString(s, "."+linkBreak+"$1")
+	s = domainDotPattern.ReplaceAllString(s, "${1}"+linkBreak+"${2}")
+	s = ipv4Pattern.ReplaceAllStringFunc(s, func(ip string) string {
+		return dotPattern.ReplaceAllString(ip, "${0}"+linkBreak)
+	})
 	return strings.Join(strings.Fields(s), " ")
 }
 
@@ -57,13 +67,18 @@ func cleanName(name string) string {
 	return truncate(unlink(name), maxEmailNameLength)
 }
 
+// subjectName cleans a name for use inside a subject.
+func subjectName(name string) string {
+	return truncate(unlink(name), maxSubjectNameLength)
+}
+
 // withCleanNames returns d with every program, term, and person name cleaned. The slices are copied
 // because the caller renders the same data for several recipients.
 func (d templateData) withCleanNames() templateData {
 	for _, name := range []*string{&d.RecipientName, &d.ProgramName, &d.TermName, &d.MenteeName, &d.MentorName, &d.InviterName, &d.SubmitterName} {
 		*name = cleanName(*name)
 	}
-	d.AlsoSentTo = unlink(d.AlsoSentTo) // a list of names, so the cap on one does not apply
+	d.AlsoSentTo = unlink(d.AlsoSentTo) // a list whose names were capped one by one, so it has no cap of its own
 
 	mentors := make([]string, len(d.MentorNames))
 	for i, name := range d.MentorNames {

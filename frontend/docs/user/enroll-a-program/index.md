@@ -27,7 +27,7 @@ Enrollment is a three-step form in the LFX Admin area. Gather these before you s
 | **2. Program Setup**   | Required and desirable skills, custom term dates, non-technical interest areas, program terms, **Accept mentor requests**, and **This program pays a stipend**. Mentors are invited later, once the program is approved.                                                  |
 | **3. Prerequisites**   | What candidates must complete to qualify: resume, participation permission, terms and conditions, cover letter topics, coding challenge, school enrollment verification, and any custom prerequisites. Plus the platform terms.                                           |
 
-The program name must be 3 to 100 characters and cannot contain a web address, such as one starting with `https://` or `www.`.
+The program name must be 3 to 255 characters and cannot contain a web address, such as one starting with `https://` or `www.`.
 
 **This program pays a stipend** must be answered Yes or No before you can submit; nothing is selected for you. Answer Yes if the program's mentees are paid a stipend. You can change the answer later by editing the program.
 
