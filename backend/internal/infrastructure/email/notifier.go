@@ -1286,20 +1286,22 @@ func deref(s *string) string {
 // firstName is the greeting name, matching the legacy templates' FNAME.
 func firstName(user *models.User) string {
 	for _, s := range []*string{user.GivenName, user.Name} {
-		if v := strings.TrimSpace(deref(s)); v != "" {
+		if v := cleanName(deref(s)); v != "" {
 			return v
 		}
 	}
 	return greetingFallback
 }
 
+// fullName is the user's display name, or fallback. Names are cleaned before one is chosen, so a name
+// that holds nothing but a URL scheme gives way to the next one instead of rendering as blank.
 func fullName(user *models.User, fallback string) string {
-	if v := strings.TrimSpace(deref(user.Name)); v != "" {
+	if v := cleanName(deref(user.Name)); v != "" {
 		return v
 	}
 	var parts []string
 	for _, s := range []*string{user.GivenName, user.FamilyName} {
-		if v := strings.TrimSpace(deref(s)); v != "" {
+		if v := cleanName(deref(s)); v != "" {
 			parts = append(parts, v)
 		}
 	}

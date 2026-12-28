@@ -134,6 +134,34 @@ func TestCopies_CapsSubjectWithPrefix(t *testing.T) {
 	mustContain(t, "copy subject", got[0].Subject, "[Sent to mentor@linuxfoundation.org] xxx")
 }
 
+// A stored name that cleans to nothing must not leave a blank where a fallback exists.
+func TestNames_FallBackWhenCleanedToNothing(t *testing.T) {
+	blank := strPtr("https://")
+	user := &models.User{Name: blank, GivenName: strPtr("Ada"), FamilyName: strPtr("Lovelace")}
+	if got := fullName(user, "ada-lfid"); got != "Ada Lovelace" {
+		t.Errorf("fullName = %q, want the given and family names", got)
+	}
+	user = &models.User{Name: blank, GivenName: blank}
+	if got := fullName(user, "ada-lfid"); got != "ada-lfid" {
+		t.Errorf("fullName = %q, want the fallback", got)
+	}
+	if got := firstName(user); got != greetingFallback {
+		t.Errorf("firstName = %q, want %q", got, greetingFallback)
+	}
+}
+
+// Reviewers must still see who submitted a program, and their address, when the name cleans to nothing.
+func TestNotifyProgramSubmitted_BlankSubmitterNameKeepsEmail(t *testing.T) {
+	f := newFixture()
+	f.users.users["mentor"] = &models.User{
+		ID: "mentor", LFID: strPtr("momentor"), Name: strPtr("https://"), Email: strPtr("mentor@linuxfoundation.org"),
+	}
+
+	f.n.NotifyProgramSubmitted(context.Background(), "p1", "mentor")
+
+	mustContain(t, "review text", byRecipient(f.wait(t))[testReviewInbox].Text, "by momentor (mentor@linuxfoundation.org)")
+}
+
 func TestWithCleanNames_CleansEveryName(t *testing.T) {
 	const name, want = "a.test", "a." + linkBreak + "test"
 	got := templateData{
