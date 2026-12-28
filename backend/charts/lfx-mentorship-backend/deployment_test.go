@@ -37,6 +37,16 @@ func TestApproverTeamChecksumTracksRosterWithoutRollingPods(t *testing.T) {
 	}
 }
 
+// Without GOMEMLIMIT, memory freed by finished uploads can pile up past the container's limit.
+func TestDeploymentSetsGoMemoryLimit(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	if rendered := renderDeployment(t); !regexp.MustCompile(`- name: GOMEMLIMIT\s+value: "200MiB"`).MatchString(rendered) {
+		t.Fatalf("GOMEMLIMIT is not set on the API container:\n%s", rendered)
+	}
+}
+
 // renderDeployment renders only the Deployment with the values every render
 // needs plus a two-member roster, overridden by extra --set flags.
 func renderDeployment(t *testing.T, extra ...string) string {

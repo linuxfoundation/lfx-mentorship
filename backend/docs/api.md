@@ -2545,6 +2545,9 @@ both added by #161.
   at most 20 MB.
 - The type is identified from the payload bytes, not the declared `Content-Type`.
   An unsupported type returns `415`; an oversized body `413`.
+- Uploads are held in memory while they are stored, so each API pod caps them: one user can
+  have 21 MiB in flight, all users together 63 MiB. An upload past either cap is refused with
+  `429` before its body is read; retry once the others finish.
 - Every upload writes a fresh `{uuid}-{filename}` key and never overwrites. The
   superseded object, and any upload that never commits, are deleted through the
   `object_deletions` queue.
@@ -2574,7 +2577,8 @@ replaced through `file-upload`, never deleted, so a task that requires a file
 always keeps one. A task whose application is `withdrawn` keeps its file: upload and
 delete return `409`. A concurrent upload to the same record returns `409`, as does an
 upload that took longer than the 15-minute grace period to save. A `Range` outside
-the object returns `416`.
+the object returns `416`. An upload that cannot succeed (task not found, caller not the
+assignee, task `complete`, storage not configured) is refused before its body is read.
 
 ---
 

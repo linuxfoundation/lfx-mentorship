@@ -55,6 +55,8 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            - name: GOMEMLIMIT
+              value: {{ .Values.goMemoryLimit | quote }}
             {{- include "lfx-v2-mentorship-service.auditEnv" (dict "root" . "dispatch" true) | nindent 12 }}
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}

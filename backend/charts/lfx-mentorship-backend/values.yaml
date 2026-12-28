@@ -99,6 +99,9 @@ ingress:
   hosts: []
   tls: []
 
+# Uploads are buffered whole: the API holds at most 63 MiB of them at once (maxPodUploadBytes in
+# internal/handler/upload_budget.go) and answers 429 past that. Keep limits.memory at 256Mi or
+# more, and goMemoryLimit at about 80% of it.
 resources:
   requests:
     cpu: 100m
@@ -106,6 +109,10 @@ resources:
   limits:
     cpu: 500m
     memory: 256Mi
+
+# GOMEMLIMIT for the API container: the Go runtime collects garbage harder as it nears this, so
+# finished uploads are freed before the container reaches limits.memory.
+goMemoryLimit: 200MiB
 
 autoscaling:
   enabled: true

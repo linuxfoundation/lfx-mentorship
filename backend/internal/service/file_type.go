@@ -7,6 +7,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -49,6 +51,9 @@ const (
 	fallbackFilename  = "file"
 	// maxDOCXEntries caps zip.NewReader's per-entry allocation; real documents have far fewer.
 	maxDOCXEntries = 1000
+	// maxDOCXDirectoryBytes caps what zip.NewReader may read, and so copy: names and comments can
+	// otherwise make an archive's directory as large as the file.
+	maxDOCXDirectoryBytes = 1 << 20
 
 	compoundFileSignature = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 	// Compound-file directory entries are 128 bytes, aligned to the file's 512- or 4096-byte sectors.
@@ -92,7 +97,8 @@ func isDOCX(data []byte) bool {
 	if !bytes.HasPrefix(data, []byte("PK\x03\x04")) || bytes.Count(data, []byte("PK\x01\x02")) > maxDOCXEntries {
 		return false
 	}
-	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	directory := &cappedReaderAt{src: bytes.NewReader(data), left: maxDOCXDirectoryBytes}
+	archive, err := zip.NewReader(directory, int64(len(data)))
 	if err != nil {
 		return false
 	}
@@ -106,6 +112,22 @@ func isDOCX(data []byte) bool {
 		}
 	}
 	return contentTypes && document
+}
+
+var errReadCapExceeded = errors.New("read cap exceeded")
+
+// cappedReaderAt fails once more than left bytes have been asked for in total.
+type cappedReaderAt struct {
+	src  io.ReaderAt
+	left int
+}
+
+func (c *cappedReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) > c.left {
+		return 0, errReadCapExceeded
+	}
+	c.left -= len(p)
+	return c.src.ReadAt(p, off)
 }
 
 func isPlainText(data []byte) bool {
