@@ -4,6 +4,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,14 @@ import (
 // multipartOverheadBytes is the allowance for boundaries and part headers on top of the file cap.
 const multipartOverheadBytes = 1 << 20
 
+// maxBytesBeforeFile caps what a multipart body may send before the file's content: other fields and
+// the file part's headers. mime/multipart parses up to 10 MiB of headers per part into memory.
+const maxBytesBeforeFile = 16 << 10
+
+// maxMultipartContentTypeBytes leaves ample room for a boundary, which RFC 2046 caps at 70 characters.
+// mime/multipart does not enforce that, and copies the boundary before it reads the body.
+const maxMultipartContentTypeBytes = 256
+
 // taskFileFormField is the multipart part that carries a task submission.
 const taskFileFormField = "file"
 
@@ -32,6 +41,7 @@ type fileService interface {
 	UploadProgramLogo(ctx context.Context, programID string, data []byte) (*models.UploadedFile, error)
 	DeleteProgramLogo(ctx context.Context, programID string) error
 	DownloadProgramLogo(ctx context.Context, program *models.Program, byteRange string) (*domain.StoredObject, error)
+	AuthorizeTaskFileUpload(ctx context.Context, taskID, actorID string) error
 	UploadTaskFile(ctx context.Context, taskID, actorID, filename string, data []byte) (*models.UploadedFile, error)
 	DeleteTaskFile(ctx context.Context, taskID, actorID string) error
 	DownloadTaskFile(ctx context.Context, taskID, actorID, byteRange string) (*domain.StoredObject, string, error)
@@ -41,16 +51,18 @@ type fileService interface {
 type FileHandler struct {
 	svc      fileService
 	programs programLookup
+	uploads  *uploadBudget
 }
 
 // NewFileHandler creates a FileHandler.
 func NewFileHandler(svc fileService, programs programLookup) *FileHandler {
-	return &FileHandler{svc: svc, programs: programs}
+	return &FileHandler{svc: svc, programs: programs, uploads: newUploadBudget()}
 }
 
 // UploadProgramLogo handles POST /v1/programs/{id}/logo-upload. The body is the raw image.
 func (h *FileHandler) UploadProgramLogo(w http.ResponseWriter, r *http.Request) {
-	if auth.PrincipalFromContext(r.Context()) == nil {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
 		Error(w, domain.ErrUnauthorized)
 		return
 	}
@@ -60,7 +72,14 @@ func (h *FileHandler) UploadProgramLogo(w http.ResponseWriter, r *http.Request) 
 		Error(w, err)
 		return
 	}
-	data, ok := readUploadBody(w, r, service.MaxLogoBytes)
+	size := uploadSize(r, service.MaxLogoBytes)
+	release, err := h.uploads.reserve(principal.UserID, size)
+	if err != nil {
+		Error(w, err)
+		return
+	}
+	defer release()
+	data, ok := readUploadBody(w, r, service.MaxLogoBytes, size)
 	if !ok {
 		return
 	}
@@ -94,11 +113,24 @@ func (h *FileHandler) UploadTaskFile(w http.ResponseWriter, r *http.Request) {
 		Error(w, domain.ErrUnauthorized)
 		return
 	}
-	filename, data, ok := readMultipartFile(w, r, service.MaxTaskFileBytes)
+	taskID := chi.URLParam(r, "id")
+	// Checked again by the upload itself; here so that no body is read for one that cannot succeed.
+	if err := h.svc.AuthorizeTaskFileUpload(r.Context(), taskID, principal.UserID); err != nil {
+		Error(w, err)
+		return
+	}
+	size := uploadSize(r, service.MaxTaskFileBytes+multipartOverheadBytes)
+	release, err := h.uploads.reserve(principal.UserID, size)
+	if err != nil {
+		Error(w, err)
+		return
+	}
+	defer release()
+	filename, data, ok := readMultipartFile(w, r, service.MaxTaskFileBytes, size)
 	if !ok {
 		return
 	}
-	uploaded, err := h.svc.UploadTaskFile(r.Context(), chi.URLParam(r, "id"), principal.UserID, filename, data)
+	uploaded, err := h.svc.UploadTaskFile(r.Context(), taskID, principal.UserID, filename, data)
 	if err != nil {
 		Error(w, err)
 		return
@@ -148,9 +180,26 @@ func (h *FileHandler) DeleteTaskFile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// readUploadBody reads a raw-body upload of at most limit bytes.
-func readUploadBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+// uploadSize is the most memory the request's body can take: its declared length, which net/http
+// enforces, capped at maxBody, the point past which the body is refused.
+func uploadSize(r *http.Request, maxBody int64) int64 {
+	if r.ContentLength < 0 {
+		return maxBody
+	}
+	return min(r.ContentLength, maxBody)
+}
+
+// readSized reads src, which yields at most size bytes, into a buffer allocated once: io.ReadAll
+// grows its buffer by copying, so it holds about twice the file while doing so.
+func readSized(src io.Reader, size int64) ([]byte, error) {
+	buf := bytes.NewBuffer(make([]byte, 0, size+bytes.MinRead))
+	_, err := buf.ReadFrom(src)
+	return buf.Bytes(), err
+}
+
+// readUploadBody reads a raw-body upload of at most limit bytes, size being its uploadSize.
+func readUploadBody(w http.ResponseWriter, r *http.Request, limit, size int64) ([]byte, bool) {
+	data, err := readSized(http.MaxBytesReader(w, r.Body, limit), size)
 	if err != nil {
 		Error(w, uploadReadError(err, limit))
 		return nil, false
@@ -158,9 +207,15 @@ func readUploadBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte
 	return data, true
 }
 
-// readMultipartFile streams the multipart body to the file part without spilling to disk.
-func readMultipartFile(w http.ResponseWriter, r *http.Request, limit int64) (string, []byte, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, limit+multipartOverheadBytes)
+// readMultipartFile streams the multipart body to the file part without spilling to disk, size
+// being the body's uploadSize.
+func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64) (string, []byte, bool) {
+	if len(r.Header.Get("Content-Type")) > maxMultipartContentTypeBytes {
+		Error(w, fmt.Errorf("%w: Content-Type is too long", domain.ErrInvalidInput))
+		return "", nil, false
+	}
+	body := &io.LimitedReader{R: http.MaxBytesReader(w, r.Body, limit+multipartOverheadBytes), N: maxBytesBeforeFile}
+	r.Body = io.NopCloser(body)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		Error(w, fmt.Errorf("%w: body must be multipart/form-data", domain.ErrInvalidInput))
@@ -168,6 +223,11 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit int64) (str
 	}
 	for {
 		part, err := reader.NextPart()
+		if err != nil && body.N <= 0 {
+			Error(w, fmt.Errorf("%w: the %q part must start within the first %d KB of the body; use a shorter file name",
+				domain.ErrInvalidInput, taskFileFormField, maxBytesBeforeFile>>10))
+			return "", nil, false
+		}
 		if errors.Is(err, io.EOF) {
 			Error(w, fmt.Errorf("%w: a %q file part is required", domain.ErrInvalidInput, taskFileFormField))
 			return "", nil, false
@@ -180,7 +240,8 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit int64) (str
 			continue
 		}
 		defer func() { _ = part.Close() }()
-		data, err := io.ReadAll(io.LimitReader(part, limit+1))
+		body.N = limit + multipartOverheadBytes // the file's own cap applies from here
+		data, err := readSized(io.LimitReader(part, limit+1), min(size, limit+1))
 		if err != nil {
 			Error(w, uploadReadError(err, limit))
 			return "", nil, false

@@ -232,7 +232,7 @@ func (n *Notifier) NotifyMentorInvited(ctx context.Context, programID, userID, i
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMentorInvited, to, "You are invited to become a mentor for the "+program.Name+" mentorship program.", templateData{
+		msg, err := render(templateMentorInvited, to, "You are invited to become a mentor for the "+subjectName(program.Name)+" mentorship program.", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			InviterName:   n.inviterName(ctx, inviterID),
@@ -258,7 +258,7 @@ func (n *Notifier) NotifyMentorInvitedByEmail(ctx context.Context, programID, ad
 			return nil, errors.New("email invitation has no address")
 		}
 		inviter := n.inviterName(ctx, inviterID)
-		msg, err := render(templateMentorInvitedNoAccount, to, inviter+" invited you to mentor "+program.Name, templateData{
+		msg, err := render(templateMentorInvitedNoAccount, to, subjectName(inviter)+" invited you to mentor "+subjectName(program.Name), templateData{
 			RecipientName: greetingFallback,
 			ProgramName:   program.Name,
 			ProgramURL:    n.programURL(program),
@@ -297,7 +297,7 @@ func (n *Notifier) NotifyMentorDeclined(ctx context.Context, programID, userID s
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMentorDeclined, to, "Your mentor request for "+program.Name+" was declined", templateData{
+		msg, err := render(templateMentorDeclined, to, "Your mentor request for "+subjectName(program.Name)+" was declined", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ProgramURL:    n.programURL(program),
@@ -318,7 +318,7 @@ func (n *Notifier) NotifyMentorApproved(ctx context.Context, programID, userID s
 			return nil, err
 		}
 		link := n.selfServeLink(selfServeMentorProfilePath)
-		msg, err := render(templateMentorApproved, to, "Your mentor request for "+program.Name+" was approved", templateData{
+		msg, err := render(templateMentorApproved, to, "Your mentor request for "+subjectName(program.Name)+" was approved", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ProgramURL:    link,
@@ -373,7 +373,7 @@ func (n *Notifier) notifyAdminsOfMentor(ctx context.Context, name, programID, us
 			return nil, err
 		}
 		mentorName := fullName(mentor, mentorFallback)
-		return adminMessages(admins, name, subject(mentorName, program.Name), templateData{
+		return adminMessages(admins, name, subject(subjectName(mentorName), subjectName(program.Name)), templateData{
 			ProgramName: program.Name,
 			ManageURL:   n.adminProgramURL(program.ID),
 			MentorName:  mentorName,
@@ -539,7 +539,7 @@ func (n *Notifier) NotifyAdminTasksSubmitted(ctx context.Context, applicationID 
 		if err != nil {
 			return nil, err
 		}
-		return adminMessages(admins, templateAdminTasksSubmitted, "A new mentee submitted application to join "+program.Name+" mentorship program.", templateData{
+		return adminMessages(admins, templateAdminTasksSubmitted, "A new mentee submitted application to join "+subjectName(program.Name)+" mentorship program.", templateData{
 			ProgramName: program.Name,
 			ManageURL:   n.adminProgramURL(program.ID),
 			TermName:    term.Name,
@@ -560,7 +560,7 @@ func (n *Notifier) NotifyMenteeAccepted(ctx context.Context, applicationID, atte
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMenteeAccepted, to, "Congratulations! You were accepted to "+program.Name+" mentorship program.", templateData{
+		msg, err := render(templateMenteeAccepted, to, "Congratulations! You were accepted to "+subjectName(program.Name)+" mentorship program.", templateData{
 			RecipientName:  firstName(user),
 			ProgramName:    program.Name,
 			ManageURL:      n.selfServeLink(selfServeMenteeOverviewPath),
@@ -579,7 +579,7 @@ func (n *Notifier) NotifyMenteeAccepted(ctx context.Context, applicationID, atte
 			return nil, fmt.Errorf("get mentee: %w", err)
 		}
 		menteeName := fullName(mentee, menteeFallback)
-		subject := "A new mentee was accepted to " + program.Name + " mentorship program."
+		subject := "A new mentee was accepted to " + subjectName(program.Name) + " mentorship program."
 		admins, err := n.activeAdmins(ctx, program.ID, templateAdminMenteeAccepted)
 		if err != nil {
 			return nil, err
@@ -628,7 +628,7 @@ func (n *Notifier) NotifyMenteeApplicationReceived(ctx context.Context, applicat
 		if len(tasks) > 0 {
 			link = selfServeMenteeTasksPath
 		}
-		msg, err := render(templateMenteeApplicationReceived, to, "Your application to "+program.Name+" mentorship program was received.", templateData{
+		msg, err := render(templateMenteeApplicationReceived, to, "Your application to "+subjectName(program.Name)+" mentorship program was received.", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ManageURL:     n.selfServeLink(link),
@@ -654,7 +654,7 @@ func (n *Notifier) NotifyMenteePrerequisiteReminder(ctx context.Context, applica
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMenteePrerequisiteReminder, to, "Complete your prerequisite tasks for "+program.Name, templateData{
+		msg, err := render(templateMenteePrerequisiteReminder, to, "Complete your prerequisite tasks for "+subjectName(program.Name), templateData{
 			RecipientName:      firstName(user),
 			ProgramName:        program.Name,
 			TermName:           term.Name,
@@ -706,7 +706,7 @@ func (n *Notifier) NotifyMenteeDeclined(ctx context.Context, applicationID strin
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMenteeDeclined, to, "Your application to "+program.Name+" mentorship wasn't accepted.", templateData{
+		msg, err := render(templateMenteeDeclined, to, "Your application to "+subjectName(program.Name)+" mentorship wasn't accepted.", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ManageURL:     n.selfServeLink(selfServeMenteeOverviewPath),
@@ -726,7 +726,7 @@ func (n *Notifier) NotifyMenteeWithdrawn(ctx context.Context, applicationID stri
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMenteeWithdrawn, to, "Your application to "+program.Name+" mentorship program was withdrawn.", templateData{
+		msg, err := render(templateMenteeWithdrawn, to, "Your application to "+subjectName(program.Name)+" mentorship program was withdrawn.", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ManageURL:     n.selfServeLink(selfServeMenteeOverviewPath),
@@ -747,7 +747,7 @@ func (n *Notifier) NotifyMenteeWithdrawn(ctx context.Context, applicationID stri
 			return nil, err
 		}
 		menteeName := fullName(mentee, menteeFallback)
-		return adminMessages(admins, templateAdminMenteeWithdrawn, "A mentee application to "+program.Name+" mentorship was withdrawn.", templateData{
+		return adminMessages(admins, templateAdminMenteeWithdrawn, "A mentee application to "+subjectName(program.Name)+" mentorship was withdrawn.", templateData{
 			ProgramName: program.Name,
 			ManageURL:   n.adminProgramURL(program.ID),
 			TermName:    term.Name,
@@ -819,7 +819,7 @@ func (n *Notifier) graduationLetter(ctx context.Context, applicationID string) (
 	if program.Status == models.ProgramStatusPublished && term.Status != models.ProgramTermStatusDeleted {
 		profileURL = n.publicURL + "/mentees/" + url.PathEscape(app.UserID)
 	}
-	return render(templateMenteeGraduated, to, "Congratulations! You have graduated from "+program.Name+" mentorship program.", templateData{
+	return render(templateMenteeGraduated, to, "Congratulations! You have graduated from "+subjectName(program.Name)+" mentorship program.", templateData{
 		Letter:             true,
 		IssuedDate:         time.Now().UTC().Format(dateLayout),
 		MenteeName:         fullName(user, deref(user.LFID)),
@@ -850,7 +850,7 @@ func (n *Notifier) NotifyMenteeTaskAssigned(ctx context.Context, taskID string) 
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMenteeTaskAssigned, to, "You were assigned a new task for "+program.Name+" mentorship program.", templateData{
+		msg, err := render(templateMenteeTaskAssigned, to, "You were assigned a new task for "+subjectName(program.Name)+" mentorship program.", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ManageURL:     n.selfServeLink(selfServeMenteeTasksPath),
@@ -881,7 +881,7 @@ func (n *Notifier) NotifyMenteeTaskChangesRequested(ctx context.Context, taskID,
 		if err != nil {
 			return nil, err
 		}
-		msg, err := render(templateMenteeTaskChangesRequested, to, "Changes requested on your task for "+program.Name+" mentorship program.", templateData{
+		msg, err := render(templateMenteeTaskChangesRequested, to, "Changes requested on your task for "+subjectName(program.Name)+" mentorship program.", templateData{
 			RecipientName: firstName(user),
 			ProgramName:   program.Name,
 			ManageURL:     n.selfServeLink(selfServeMenteeTasksPath),
@@ -1043,7 +1043,7 @@ func (n *Notifier) copies(msgs []Message) []Message {
 		if strings.EqualFold(msg.To, n.copyInbox) {
 			continue
 		}
-		out = append(out, Message{To: n.copyInbox, Subject: copySubjectPrefix + msg.To + "] " + msg.Subject, HTML: msg.HTML, Text: msg.Text})
+		out = append(out, Message{To: n.copyInbox, Subject: truncate(copySubjectPrefix+msg.To+"] "+msg.Subject, maxSubjectLength), HTML: msg.HTML, Text: msg.Text})
 	}
 	return out
 }
@@ -1286,20 +1286,22 @@ func deref(s *string) string {
 // firstName is the greeting name, matching the legacy templates' FNAME.
 func firstName(user *models.User) string {
 	for _, s := range []*string{user.GivenName, user.Name} {
-		if v := strings.TrimSpace(deref(s)); v != "" {
+		if v := cleanName(deref(s)); v != "" {
 			return v
 		}
 	}
 	return greetingFallback
 }
 
+// fullName is the user's display name, or fallback. Names are cleaned before one is chosen, so a name
+// that holds nothing but a URL scheme gives way to the next one instead of rendering as blank.
 func fullName(user *models.User, fallback string) string {
-	if v := strings.TrimSpace(deref(user.Name)); v != "" {
+	if v := cleanName(deref(user.Name)); v != "" {
 		return v
 	}
 	var parts []string
 	for _, s := range []*string{user.GivenName, user.FamilyName} {
-		if v := strings.TrimSpace(deref(s)); v != "" {
+		if v := cleanName(deref(s)); v != "" {
 			parts = append(parts, v)
 		}
 	}

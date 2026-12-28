@@ -1073,7 +1073,7 @@ func TestProgramHandler_Create_MapsIndustry(t *testing.T) {
 			return &models.Program{ID: "p1"}, nil
 		},
 	})
-	body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","industry":"Cloud Native","skills":["Go"],"termsAccepted":true,` +
+	body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","industry":"Cloud Native","skills":["Go"],"termsAccepted":true,"isPaid":false,` +
 		`"terms":[{"name":"Spring","startDate":"2026-03-01","endDate":"2026-05-31","applicationStartDate":"2026-01-15","applicationEndDate":"2026-02-15"}]}`
 	r := requestWithPrincipal(httptest.NewRequest(http.MethodPost, "/v1/programs", strings.NewReader(body)), "creator-1")
 	w := httptest.NewRecorder()
@@ -1104,7 +1104,7 @@ func TestProgramHandler_Create_MapsAcceptMentorRequests(t *testing.T) {
 					return &models.Program{ID: "p1"}, nil
 				},
 			})
-			body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","skills":["Go"],"termsAccepted":true,` + tc.body +
+			body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","skills":["Go"],"termsAccepted":true,"isPaid":false,` + tc.body +
 				`"terms":[{"name":"Spring","startDate":"2026-03-01","endDate":"2026-05-31","applicationStartDate":"2026-01-15","applicationEndDate":"2026-02-15"}]}`
 			r := requestWithPrincipal(httptest.NewRequest(http.MethodPost, "/v1/programs", strings.NewReader(body)), "creator-1")
 			w := httptest.NewRecorder()
@@ -1115,6 +1115,51 @@ func TestProgramHandler_Create_MapsAcceptMentorRequests(t *testing.T) {
 			}
 			if captured.Program.AcceptMentorRequests != tc.want {
 				t.Errorf("AcceptMentorRequests = %v; want %v", captured.Program.AcceptMentorRequests, tc.want)
+			}
+		})
+	}
+}
+
+func TestProgramHandler_Create_RequiresIsPaid(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		wantCode int
+		want     bool
+	}{
+		{name: "yes", body: `"isPaid":true,`, wantCode: http.StatusCreated, want: true},
+		{name: "no", body: `"isPaid":false,`, wantCode: http.StatusCreated, want: false},
+		{name: "omitted", wantCode: http.StatusBadRequest},
+		{name: "null", body: `"isPaid":null,`, wantCode: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured *models.ProgramEnrollmentInput
+			h := handler.NewProgramHandler(&stubProgramSvc{
+				createEnrollment: func(_ context.Context, input models.ProgramEnrollmentInput) (*models.Program, error) {
+					captured = &input
+					return &models.Program{ID: "p1"}, nil
+				},
+			})
+			body := `{"projectId":"7cad5a8d-19d0-41a4-81a6-043453daf9ee","name":"CNCF Mentorship","skills":["Go"],"termsAccepted":true,` + tc.body +
+				`"terms":[{"name":"Spring","startDate":"2026-03-01","endDate":"2026-05-31","applicationStartDate":"2026-01-15","applicationEndDate":"2026-02-15"}]}`
+			r := requestWithPrincipal(httptest.NewRequest(http.MethodPost, "/v1/programs", strings.NewReader(body)), "creator-1")
+			w := httptest.NewRecorder()
+			h.Create(w, r)
+
+			if w.Code != tc.wantCode {
+				t.Fatalf("got %d; want %d: %s", w.Code, tc.wantCode, w.Body.String())
+			}
+			if tc.wantCode != http.StatusCreated {
+				if captured != nil {
+					t.Fatal("program created without an isPaid answer")
+				}
+				if !strings.Contains(w.Body.String(), "isPaid is required") {
+					t.Errorf("body = %s; want it to name isPaid", w.Body.String())
+				}
+				return
+			}
+			if captured.Program.IsPaid != tc.want {
+				t.Errorf("IsPaid = %v; want %v", captured.Program.IsPaid, tc.want)
 			}
 		})
 	}

@@ -2,7 +2,7 @@
 title: Mentees FAQ
 description: Common questions about mentee applications, withdrawals, tasks, contacting your mentors and graduation.
 tags: [faq, applications, withdraw, re-open, graduation, tasks, stipend, evaluation, contact]
-last_updated: 2026-12-21
+last_updated: 2026-12-24
 display_order: 9
 intercom_collection: LFX Mentorship
 ---
@@ -93,7 +93,7 @@ You can take part in only one LFX Mentorship program in your career.
 
 ## When do I get paid?
 
-Where a program is funded, the stipend is paid in two installments, after a satisfactory midterm evaluation and after the final evaluation. You request each one with an expense report; see [Get Paid](../../stipends/get-paid/). The amount depends on your country of residence; see [Stipend Amounts by Country](../../stipends/stipend-amounts/).
+Where a program is funded, the stipend is paid in two installments, after a satisfactory midterm evaluation and after the final evaluation. You request each one with an expense report; see [Get Paid](../../stipends/get-paid/). Once you are accepted, the **Stipend** tab of **My Mentorship** in [LFX Self Serve](https://app.lfx.dev/mentorship/mentee/stipend) shows how, for a program that pays a stipend. The amount depends on your country of residence; see [Stipend Amounts by Country](../../stipends/stipend-amounts/).
 
 ## Why is my profile not in the mentee directory?
 

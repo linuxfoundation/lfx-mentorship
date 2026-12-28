@@ -138,8 +138,11 @@ type templateData struct {
 	Year      int
 }
 
-// render builds a Message from the named template pair.
+// render builds a Message from the named template pair. The program's, term's, and people's names in
+// the subject and data are cleaned here, so no notification can mail one as a link.
 func render(name, to, subject string, data templateData) (Message, error) {
+	subject = truncate(unlink(subject), maxSubjectLength)
+	data = data.withCleanNames()
 	data.Year = time.Now().UTC().Year()
 	var html, text bytes.Buffer
 	if err := htmlTemplates.ExecuteTemplate(&html, name+".html.tmpl", data); err != nil {

@@ -238,6 +238,10 @@ bucket without a CDN prefix, since stored logo columns hold the full CDN URL. */
 {{- end }}
 {{- end }}
 
+{{- if not (regexMatch "^[1-9][0-9]*(KiB|MiB|GiB)$" (toString .Values.goMemoryLimit)) }}
+{{- fail (printf "values.yaml: goMemoryLimit must be a Go size such as 200MiB, got %q." (toString .Values.goMemoryLimit)) }}
+{{- end }}
+
 {{/*
 Required runtime configuration. The binary exits at startup without these
 (the database connection variables and MENTOR_INVITE_SECRET are hard-required;

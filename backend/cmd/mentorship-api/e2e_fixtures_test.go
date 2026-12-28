@@ -68,6 +68,7 @@ func enrollmentBody(name, projectUID string) map[string]any {
 			map[string]any{"name": "Optional reading", "description": "Not cloned", "required": false},
 		},
 		"termsAccepted": true,
+		"isPaid":        true,
 	}
 }
 

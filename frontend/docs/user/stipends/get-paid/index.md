@@ -2,7 +2,7 @@
 title: Get Paid
 description: How LFX Mentorship mentees submit an Expensify expense report for each stipend installment, and how Program Admins approve it.
 tags: [stipends, expense report, expensify, payment, wire transfer, international, reimbursement]
-last_updated: 2026-10-27
+last_updated: 2026-12-24
 display_order: 2
 intercom_collection: LFX Mentorship
 ---
@@ -12,10 +12,12 @@ You receive each stipend installment by submitting an expense report in Expensif
 ## Before you begin
 
 - You have received a satisfactory midterm or final evaluation. Submit one report per installment, after each evaluation.
-- You have an Expensify account. Sign in with the same email address you used to set it up.
+- You have an Expensify account. After your offer letter, Expensify emails you an invitation to set one up. Sign in with the same email address you used to set it up.
 - Know your total stipend from [Stipend Amounts by Country](../stipend-amounts/). Each report is for half of it.
 - **Outside the United States:** fill in the [Wire Transfer Form](/files/docs/stipends/lf-wire-transfer-form.pdf). The Linux Foundation pays you using those bank details.
 - **In the United States:** add your US bank deposit account in Expensify, under **Settings** → **Account** → **Payments** → **Bank Accounts**.
+
+The **Stipend** tab of **My Mentorship** in [LFX Self Serve](https://app.lfx.dev/mentorship/mentee/stipend) sums up this process and links to Expensify and these guides. It shows once you are accepted on a program that pays a stipend, and stays after you graduate.
 
 ## Steps
 

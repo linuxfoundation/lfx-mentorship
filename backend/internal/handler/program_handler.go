@@ -88,6 +88,9 @@ type enrollmentRequest struct {
 	TermsAccepted    bool                    `json:"termsAccepted"`
 	// AcceptMentorRequests is the "Accept mentor requests" setting; omitted means off.
 	AcceptMentorRequests bool `json:"acceptMentorRequests"`
+	// IsPaid is the answer to "This program pays a stipend". It is required: with a default,
+	// false could also mean that nobody answered.
+	IsPaid *bool `json:"isPaid"`
 }
 
 type enrollmentTermRequest struct {
@@ -497,6 +500,10 @@ func (h *ProgramHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Error(w, fmt.Errorf("%w: terms_accepted must be true", domain.ErrInvalidInput))
 		return
 	}
+	if request.IsPaid == nil {
+		Error(w, fmt.Errorf("%w: isPaid is required", domain.ErrInvalidInput))
+		return
+	}
 	terms := make([]models.ProgramTermCreateInput, 0, len(request.Terms))
 	for _, term := range request.Terms {
 		start, err := enrollmentDate(term.StartDate)
@@ -529,6 +536,7 @@ func (h *ProgramHandler) Create(w http.ResponseWriter, r *http.Request) {
 			ProjectLogoURL:       request.ProjectLogoURL,
 			Name:                 request.Name,
 			Slug:                 enrollmentSlug(request.Name),
+			IsPaid:               *request.IsPaid,
 			Description:          request.Description,
 			RepoLink:             request.RepositoryURL,
 			WebsiteURL:           request.WebsiteURL,

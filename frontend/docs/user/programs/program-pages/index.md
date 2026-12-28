@@ -2,7 +2,7 @@
 title: Program Pages
 description: What each part of an LFX Mentorship program page tells you before you apply.
 tags: [programs, program-detail, terms, mentors, sponsors, stipend]
-last_updated: 2026-12-21
+last_updated: 2026-12-24
 display_order: 2
 intercom_collection: LFX Mentorship
 ---
@@ -22,11 +22,11 @@ No sign-in is required to read a program page.
 2. Read the header. It carries the project logo and name, the program's status badge, and the skills the program lists.
 3. Check the sidebar for the facts that decide whether you can take part:
 
-   | Field                  | What it tells you                                                 |
-   | ---------------------- | ----------------------------------------------------------------- |
-   | **Term**               | Which term this page is for                                       |
-   | **Applications close** | The last day to apply, until the end of that day wherever you are |
-   | **Stipend**            | The amount, or that the amount is determined by mentee location   |
+   | Field                  | What it tells you                                                                                                                |
+   | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+   | **Term**               | Which term this page is for                                                                                                      |
+   | **Applications close** | The last day to apply, until the end of that day wherever you are                                                                |
+   | **Stipend**            | That the amount is determined by mentee location. It shows only for a program that pays a stipend, while it accepts applications |
 
 4. Open **Overview** for the program description and what the project expects from a mentee.
 5. Open **Terms** for the dates of this and any earlier terms. Applications are always made to a term, so check which one is open before you apply.

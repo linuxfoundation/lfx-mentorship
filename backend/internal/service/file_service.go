@@ -208,6 +208,17 @@ func (s *FileService) DownloadProgramLogo(ctx context.Context, program *models.P
 	return s.getLogo(ctx, program.LogoURL, byteRange)
 }
 
+// AuthorizeTaskFileUpload reports whether UploadTaskFile would accept a file for the task from
+// this caller, so a request that cannot succeed is refused before its body is read.
+func (s *FileService) AuthorizeTaskFileUpload(ctx context.Context, taskID, actorID string) error {
+	ctx, span := fileSvcTracer.Start(ctx, "FileService.AuthorizeTaskFileUpload")
+	defer span.End()
+	span.SetAttributes(attribute.String("task.id", taskID))
+
+	_, err := s.uploadableTask(ctx, taskID, actorID)
+	return err
+}
+
 // UploadTaskFile stores the assignee's submission for a task that is not yet complete and
 // marks the task submitted.
 func (s *FileService) UploadTaskFile(ctx context.Context, taskID, actorID, filename string, data []byte) (*models.UploadedFile, error) {
@@ -215,15 +226,9 @@ func (s *FileService) UploadTaskFile(ctx context.Context, taskID, actorID, filen
 	defer span.End()
 	span.SetAttributes(attribute.String("task.id", taskID))
 
-	if s.attachments == nil {
-		return nil, errStorageNotConfigured
-	}
-	task, err := s.assignedTask(ctx, taskID, actorID)
+	task, err := s.uploadableTask(ctx, taskID, actorID)
 	if err != nil {
 		return nil, err
-	}
-	if task.Status == models.TaskStatusComplete {
-		return nil, fmt.Errorf("%w: a completed task's file cannot change", domain.ErrStateLocked)
 	}
 	t, err := identifyUpload(data, MaxTaskFileBytes, taskFileTypes, "PDF, DOC, DOCX or plain text")
 	if err != nil {
@@ -383,6 +388,21 @@ func (s *FileService) assignedTask(ctx context.Context, taskID, actorID string) 
 	}
 	if task.AssigneeID != actorID {
 		return nil, fmt.Errorf("%w: only the task assignee may change its file", domain.ErrForbidden)
+	}
+	return task, nil
+}
+
+// uploadableTask returns the caller's task when its file may be uploaded now.
+func (s *FileService) uploadableTask(ctx context.Context, taskID, actorID string) (*models.Task, error) {
+	if s.attachments == nil {
+		return nil, errStorageNotConfigured
+	}
+	task, err := s.assignedTask(ctx, taskID, actorID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status == models.TaskStatusComplete {
+		return nil, fmt.Errorf("%w: a completed task's file cannot change", domain.ErrStateLocked)
 	}
 	return task, nil
 }

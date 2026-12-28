@@ -60,13 +60,14 @@ func TestE2EProgramLifecycle(t *testing.T) {
 		ProjectSlug string `json:"project_slug"`
 		ProjectName string `json:"project_name"`
 		ProjectLogo string `json:"project_logo_url"`
+		IsPaid      bool   `json:"is_paid"`
 	}
 	body := enrollmentBody("Lifecycle Program", uid)
 	// Project Service is the source of the project metadata, not the caller.
 	body["projectSlug"], body["projectName"] = "spoofed", "Spoofed"
 	admin.mustJSON(t, http.MethodPost, "/programs", body, http.StatusCreated, &created)
 	if created.Status != "pending" || created.Slug != "lifecycle-program" || created.ProjectUID != uid ||
-		created.ProjectSlug != "lifecycle" || created.ProjectName != "Lifecycle" || !strings.HasSuffix(created.ProjectLogo, "/lifecycle.png") {
+		created.ProjectSlug != "lifecycle" || created.ProjectName != "Lifecycle" || !strings.HasSuffix(created.ProjectLogo, "/lifecycle.png") || !created.IsPaid {
 		t.Fatalf("created program: %+v", created)
 	}
 	id := created.ID
@@ -270,6 +271,7 @@ func TestE2EProgramCreateValidation(t *testing.T) {
 		status int
 	}{
 		{"terms not accepted", func(b map[string]any) { b["termsAccepted"] = false }, http.StatusBadRequest},
+		{"no stipend answer", func(b map[string]any) { delete(b, "isPaid") }, http.StatusBadRequest},
 		{"no skills", func(b map[string]any) { b["skills"] = []string{" ", ""} }, http.StatusBadRequest},
 		{"no terms", func(b map[string]any) { b["terms"] = []any{} }, http.StatusBadRequest},
 		{"too many terms", func(b map[string]any) {
@@ -346,9 +348,23 @@ func TestE2EProgramUpdate(t *testing.T) {
 			IsPaid      bool   `json:"is_paid"`
 			Industry    string `json:"industry"`
 		}
-		admin.mustJSON(t, http.MethodPatch, path, map[string]any{"description": "New description", "is_paid": true, "industry": "Cloud"}, http.StatusOK, &updated)
-		if updated.Description != "New description" || !updated.IsPaid || updated.Industry != "Cloud" {
+		admin.mustJSON(t, http.MethodPatch, path, map[string]any{"description": "New description", "is_paid": false, "industry": "Cloud"}, http.StatusOK, &updated)
+		if updated.Description != "New description" || updated.IsPaid || updated.Industry != "Cloud" {
 			t.Fatalf("updated: %+v", updated)
+		}
+	})
+
+	t.Run("is_paid is optional and kept when omitted", func(t *testing.T) {
+		var updated struct {
+			IsPaid bool `json:"is_paid"`
+		}
+		admin.mustJSON(t, http.MethodPatch, path, map[string]any{"is_paid": true}, http.StatusOK, &updated)
+		if !updated.IsPaid {
+			t.Fatalf("is_paid not set: %+v", updated)
+		}
+		admin.mustJSON(t, http.MethodPatch, path, map[string]any{"industry": "Energy"}, http.StatusOK, &updated)
+		if !updated.IsPaid {
+			t.Fatalf("is_paid reset by a PATCH without it: %+v", updated)
 		}
 	})
 

@@ -106,6 +106,27 @@ func TestIsDOCX_RejectsOversizedDirectory(t *testing.T) {
 	}
 }
 
+func TestIsDOCX_RejectsOversizedDirectoryBytes(t *testing.T) {
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	comment := strings.Repeat("c", 60_000)
+	names := []string{"[Content_Types].xml", "word/document.xml"}
+	for i := range maxDOCXDirectoryBytes / len(comment) {
+		names = append(names, fmt.Sprintf("word/media/%d.xml", i))
+	}
+	for _, name := range names {
+		if _, err := w.CreateHeader(&zip.FileHeader{Name: name, Comment: comment}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if isDOCX(buf.Bytes()) {
+		t.Fatal("an archive whose directory is larger than a document's must be rejected, not copied into memory")
+	}
+}
+
 func TestSanitizeFilename(t *testing.T) {
 	long := strings.Repeat("a", 150) + ".pdf"
 	tests := map[string]string{

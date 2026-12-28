@@ -77,7 +77,7 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 		}
 		seen[addr] = true
 		label := role
-		if name := fullName(r.user, fallbackName); name != "" {
+		if name := cleanName(fullName(r.user, fallbackName)); name != "" {
 			label = name + " (" + role + ")"
 		}
 		addressees = append(addressees, contactAddressee{recipientUser: r, label: label})
@@ -101,7 +101,7 @@ func (n *Notifier) menteeContactMessages(ctx context.Context, contact models.Men
 	}
 
 	menteeName := fullName(mentee, menteeFallback)
-	subject := "Message from " + menteeName + " about the " + program.Name + " mentorship program"
+	subject := "Message from " + subjectName(menteeName) + " about the " + subjectName(program.Name) + " mentorship program"
 	data := templateData{
 		MenteeName:        menteeName,
 		MenteeEmail:       menteeEmail,

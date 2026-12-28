@@ -247,6 +247,7 @@ All errors return a JSON body:
 | `413 Payload Too Large` | Upload over the file class's size cap |
 | `415 Unsupported Media Type` | Upload whose bytes are not an allowed type for its file class |
 | `416 Range Not Satisfiable` | Download `Range` outside the object |
+| `429 Too Many Requests` | A repeat inside an action's cooldown, or an upload past the memory set aside for uploads |
 | `422 Unprocessable Entity` | Eligibility or business constraint failure |
 | `503 Service Unavailable` | Database unavailable (`/readyz`), or object storage unavailable or not configured (file routes only) |
 | `500 Internal Server Error` | Unexpected server fault |
@@ -1093,12 +1094,13 @@ The backend reads the project's slug, name, and logo from Project Service by `pr
     { "name": "Contribution PR", "description": "...", "required": true, "requireFile": false, "dueDate": null }
   ],
   "termsAccepted":    true,                                   // required; must be true
-  "acceptMentorRequests": false                               // optional; "Accept mentor requests", default false
+  "acceptMentorRequests": false,                              // optional; "Accept mentor requests", default false
+  "isPaid":           true                                    // required; "This program pays a stipend", true or false
 }
 ```
 
 **Response** `201` → `<Program>`  
-**Errors** `400` (including a `projectId` with no Project Service project, two required prerequisites with the same name ignoring case, or a link that is not an absolute `http(s)` URL, such as `github.com/org/repo` without `https://`; the message names the field, for example `repositoryUrl must be an absolute http(s) URL`), `409` (duplicate name or slug), `503` (Project Service unavailable)
+**Errors** `400` (including a missing or `null` `isPaid`, a `projectId` with no Project Service project, two required prerequisites with the same name ignoring case, or a link that is not an absolute `http(s)` URL, such as `github.com/org/repo` without `https://`; the message names the field, for example `repositoryUrl must be an absolute http(s) URL`), `409` (duplicate name or slug), `503` (Project Service unavailable)
 
 ---
 
@@ -1118,6 +1120,7 @@ Update program fields. Status cannot be changed here: a body with `status` retur
   "lfid":        "alice", // the program's creator: set while empty; once set, the same LFID in any case is kept and another is a 400
   "skills":      ["Go", "Kubernetes"],
   "accept_mentor_requests": true, // the "Accept mentor requests" setting
+  "is_paid":     true, // "This program pays a stipend"; omitted keeps the saved answer
   "terms": [
     {
       "id":                     "b3c1...",
@@ -2043,6 +2046,15 @@ An application represents a mentee's (or mentor's) request to join a specific pr
 
 **`tasks_submitted`**: Automatically set to `true` by the system when all `prerequisite` tasks on this application reach `submitted` or `complete`.
 
+**`program` and `term`**: `GET /v1/me/applications` also embeds the application's program and term:
+
+```json
+"program": { "id": "uuid", "name": "Kubernetes Contributors", "slug": "kubernetes-contributors", "logo_url": "https://...", "project_name": "Kubernetes", "is_paid": true },
+"term":    { "id": "uuid", "name": "Spring 2026", "status": "open", "start_date": "...", "end_date": "...", "application_start_date": "...", "application_end_date": "..." }
+```
+
+`is_paid` is the program's "This program pays a stipend" answer.
+
 ### Endpoints
 
 #### `GET /v1/program-terms/{id}/applications` 🔒
@@ -2534,6 +2546,11 @@ both added by #161.
   at most 20 MB.
 - The type is identified from the payload bytes, not the declared `Content-Type`.
   An unsupported type returns `415`; an oversized body `413`.
+- Uploads are held in memory while they are stored, so each API pod caps them: one user can
+  have 21 MiB in flight, all users together 63 MiB. An upload past either cap is refused with
+  `429` before its body is read; retry once the others finish.
+  Every upload counts as at least 512 KiB. A task file's part must start within the first
+  16 KiB of the body, or the upload is a `400`.
 - Every upload writes a fresh `{uuid}-{filename}` key and never overwrites. The
   superseded object, and any upload that never commits, are deleted through the
   `object_deletions` queue.
@@ -2563,7 +2580,8 @@ replaced through `file-upload`, never deleted, so a task that requires a file
 always keeps one. A task whose application is `withdrawn` keeps its file: upload and
 delete return `409`. A concurrent upload to the same record returns `409`, as does an
 upload that took longer than the 15-minute grace period to save. A `Range` outside
-the object returns `416`.
+the object returns `416`. An upload that cannot succeed (task not found, caller not the
+assignee, task `complete`, storage not configured) is refused before its body is read.
 
 ---
 

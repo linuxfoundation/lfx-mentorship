@@ -26,6 +26,7 @@ type stubFileSvc struct {
 	authorizeLogo       func(context.Context, string) error
 	uploadProgramLogo   func(context.Context, string, []byte) (*models.UploadedFile, error)
 	downloadProgramLogo func(context.Context, *models.Program, string) (*domain.StoredObject, error)
+	authorizeTask       func(context.Context, string, string) error
 	uploadTaskFile      func(context.Context, string, string, string, []byte) (*models.UploadedFile, error)
 	downloadTaskFile    func(context.Context, string, string, string) (*domain.StoredObject, string, error)
 	deleteErr           error
@@ -49,6 +50,13 @@ func (s *stubFileSvc) DownloadProgramLogo(ctx context.Context, p *models.Program
 func (s *stubFileSvc) DeleteProgramLogo(context.Context, string) error { return s.deleteErr }
 
 func (s *stubFileSvc) DeleteTaskFile(context.Context, string, string) error { return s.deleteErr }
+
+func (s *stubFileSvc) AuthorizeTaskFileUpload(ctx context.Context, id, actorID string) error {
+	if s.authorizeTask == nil {
+		return nil
+	}
+	return s.authorizeTask(ctx, id, actorID)
+}
 
 func (s *stubFileSvc) UploadTaskFile(ctx context.Context, id, actorID, filename string, data []byte) (*models.UploadedFile, error) {
 	return s.uploadTaskFile(ctx, id, actorID, filename, data)
@@ -260,6 +268,132 @@ func TestFileHandler_UploadTaskFile(t *testing.T) {
 	}
 }
 
+func taskUploadRequest(t *testing.T, userID string, data []byte) (*http.Request, *bytes.Buffer) {
+	t.Helper()
+	body, contentType := multipartBody(t, "file", "essay.pdf", data)
+	r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
+	r.Header.Set("Content-Type", contentType)
+	return withPrincipal(requestWithChiParam(r, "id", "t1"), userID), body
+}
+
+func TestFileHandler_UploadTaskFile_DeniedBeforeBodyIsRead(t *testing.T) {
+	h := handler.NewFileHandler(&stubFileSvc{
+		authorizeTask: func(_ context.Context, id, actorID string) error {
+			if id != "t1" || actorID != "mentee" {
+				t.Errorf("authorized task %q for %q; want t1 for mentee", id, actorID)
+			}
+			return domain.ErrStateLocked
+		},
+	}, &stubProgramSvc{})
+
+	r, body := taskUploadRequest(t, "mentee", []byte("%PDF-1.7"))
+	size := body.Len()
+	w := httptest.NewRecorder()
+	h.UploadTaskFile(w, r)
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d; want 409", w.Code)
+	}
+	if body.Len() != size {
+		t.Fatalf("%d of %d body bytes left; want the body untouched", body.Len(), size)
+	}
+}
+
+// Uploads are buffered whole, so what they hold at once must not grow with the number of clients.
+func TestFileHandler_UploadsAreBoundedInMemory(t *testing.T) {
+	const largest = service.MaxTaskFileBytes
+	storing := make(chan struct{})
+	finish := make(chan struct{})
+	h := handler.NewFileHandler(&stubFileSvc{
+		uploadTaskFile: func(context.Context, string, string, string, []byte) (*models.UploadedFile, error) {
+			storing <- struct{}{}
+			<-finish
+			return &models.UploadedFile{}, nil
+		},
+		uploadProgramLogo: func(context.Context, string, []byte) (*models.UploadedFile, error) {
+			return &models.UploadedFile{}, nil
+		},
+	}, &stubProgramSvc{})
+	upload := func(userID string, size int) (int, bool) {
+		r, body := taskUploadRequest(t, userID, make([]byte, size))
+		before := body.Len()
+		w := httptest.NewRecorder()
+		h.UploadTaskFile(w, r)
+		return w.Code, body.Len() == before
+	}
+	uploadLogo := func(userID string) int {
+		r := httptest.NewRequest(http.MethodPost, "/v1/programs/p1/logo-upload", bytes.NewReader(make([]byte, service.MaxLogoBytes)))
+		w := httptest.NewRecorder()
+		h.UploadProgramLogo(w, withPrincipal(requestWithChiParam(r, "id", "p1"), userID))
+		return w.Code
+	}
+	refused := func(name, userID string) {
+		t.Helper()
+		if code, untouched := upload(userID, largest); code != http.StatusTooManyRequests || !untouched {
+			t.Errorf("%s: status = %d, body untouched = %v; want 429 with the body unread", name, code, untouched)
+		}
+	}
+
+	codes := make(chan int, 3)
+	start := func(userID string) {
+		t.Helper()
+		go func() {
+			code, _ := upload(userID, largest)
+			codes <- code
+		}()
+		select {
+		case <-storing:
+		case code := <-codes:
+			t.Fatalf("upload by %s was not admitted: status = %d", userID, code)
+		}
+	}
+	start("u1")
+	refused("second largest upload by one user", "u1")
+	start("u2")
+	start("u3")
+	refused("upload past the pod's budget", "u4")
+	if code := uploadLogo("u4"); code != http.StatusCreated {
+		t.Errorf("logo that fits what is left: status = %d; want 201", code)
+	}
+	if code := uploadLogo("u1"); code != http.StatusTooManyRequests {
+		t.Errorf("logo by a user at their cap: status = %d; want 429", code)
+	}
+
+	close(finish)
+	for range 3 {
+		if code := <-codes; code != http.StatusCreated {
+			t.Errorf("admitted upload: status = %d; want 201", code)
+		}
+	}
+	go func() { <-storing }()
+	if code, _ := upload("u1", largest); code != http.StatusCreated {
+		t.Errorf("after the others finished: status = %d; want 201", code)
+	}
+}
+
+func TestFileHandler_UploadOfUnknownLengthReservesTheLargestSize(t *testing.T) {
+	var h *handler.FileHandler
+	h = handler.NewFileHandler(&stubFileSvc{
+		uploadTaskFile: func(context.Context, string, string, string, []byte) (*models.UploadedFile, error) {
+			r, _ := taskUploadRequest(t, "mentee", []byte("%PDF"))
+			w := httptest.NewRecorder()
+			h.UploadTaskFile(w, r)
+			if w.Code != http.StatusTooManyRequests {
+				t.Errorf("status during a chunked upload = %d; want 429", w.Code)
+			}
+			return &models.UploadedFile{}, nil
+		},
+	}, &stubProgramSvc{})
+
+	r, _ := taskUploadRequest(t, "mentee", []byte("%PDF"))
+	r.ContentLength = -1
+	w := httptest.NewRecorder()
+	h.UploadTaskFile(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d; want 201: %s", w.Code, w.Body)
+	}
+}
+
 func TestFileHandler_UploadTaskFile_BadBodies(t *testing.T) {
 	h := handler.NewFileHandler(&stubFileSvc{
 		uploadTaskFile: func(context.Context, string, string, string, []byte) (*models.UploadedFile, error) {
@@ -286,6 +420,42 @@ func TestFileHandler_UploadTaskFile_BadBodies(t *testing.T) {
 		h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d; want 400", w.Code)
+		}
+	})
+
+	t.Run("oversized boundary", func(t *testing.T) {
+		boundary := strings.Repeat("b", 1<<19)
+		body := strings.NewReader("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n%PDF\r\n--" + boundary + "--\r\n")
+		size := body.Len()
+		r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
+		r.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
+		w := httptest.NewRecorder()
+		h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Content-Type is too long") {
+			t.Fatalf("status = %d, body = %s; want 400 for the Content-Type", w.Code, w.Body)
+		}
+		if body.Len() != size {
+			t.Fatalf("read %d bytes; want the body untouched", size-body.Len())
+		}
+	})
+
+	t.Run("oversized part headers are refused unparsed", func(t *testing.T) {
+		for name, header := range map[string]string{
+			"long file name":     "Content-Disposition: form-data; name=\"file\"; filename=\"" + strings.Repeat("a", 1<<20) + "\"\r\n",
+			"many short headers": strings.Repeat("a:\r\n", 1<<18),
+		} {
+			body := strings.NewReader("--b\r\n" + header + "\r\n%PDF\r\n--b--\r\n")
+			size := body.Len()
+			r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
+			r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+			w := httptest.NewRecorder()
+			h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "first 16 KB") {
+				t.Errorf("%s: status = %d, body = %s; want 400 for the header size", name, w.Code, w.Body)
+			}
+			if read := size - body.Len(); read > 32<<10 {
+				t.Errorf("%s: read %d bytes; want the body abandoned at the cap", name, read)
+			}
 		}
 	})
 
