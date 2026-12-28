@@ -117,7 +117,8 @@ flowchart LR
     api -->|"NATS JetStream lfx.index.*,<br/>service token in the message"| indexer
     api -.->|"audited index messages,<br/>Heimdall-issued service token"| indexer
     indexer -->|"search documents"| query
-    ssui -.->|"HTTPS, user's access token,<br/>results filtered by OpenFGA"| query
+    ssui -.->|"HTTPS, user's access token,<br/>list reads"| heimdall
+    heimdall -.->|"HTTP, Heimdall-signed JWT,<br/>results filtered by OpenFGA"| query
     api -->|"NATS request lfx.projects-api.*,<br/>no client credential"| project
     jobs -->|"NATS request lfx.projects-api.*,<br/>no client credential"| project
     api -->|"NATS request lfx.auth-service.*,<br/>no client credential"| authsvc
@@ -170,8 +171,9 @@ The service has no webhooks and consumes no events today.
 | Heimdall | Fetches the keys that verify Heimdall's JWTs | HTTP, in cluster | None | Exists |
 | Datadog agent | Traces | OTLP over HTTP, in cluster | None | Exists |
 
-Self Serve's planned reads from query-service do not pass through this service. They are in the
-diagram because they replace lists this service serves today (see [Lists](#lists)).
+Self Serve's planned reads from query-service do not pass through this service. They go through
+the gateway like every other call, and are in the diagram because they replace lists this service
+serves today (see [Lists](#lists)).
 
 ### Jobs owned by this repo
 
@@ -183,6 +185,11 @@ diagram because they replace lists this service serves today (see [Lists](#lists
 | `term-status` | Four times a day | PostgreSQL |
 | `program-project-sync` | Weekly | project-service, PostgreSQL |
 | `prerequisite-reminder` | Daily | PostgreSQL, email-service |
+
+**Migrations run in a Helm hook, not at application startup.** This is an exception to the platform
+position that a service migrates when it starts. The hook runs once per release, before any new
+pod starts, so several replicas never race to change the schema. If it fails, the rollout stops
+and the old pods keep serving. Crowdfunding deploys the same way.
 
 ## Inbound authentication and authorization
 
@@ -207,8 +214,9 @@ requests that carry no Heimdall JWT, and a NetworkPolicy admits only the gateway
 ([#225](https://github.com/linuxfoundation/lfx-mentorship/issues/225)).
 
 **The path prefix is interim.** Paths start with `/mentorship/v1`, with generic entity names
-beneath it (`/programs`, `/applications`, `/tasks`). The target naming is a platform decision
-(see [Open decisions](#open-decisions)).
+beneath it (`/programs`, `/applications`, `/tasks`). Planned, with no date: entity paths at the
+API root with globally unique names, for example `/mentorship_programs/{uid}`, which is the
+platform position.
 
 ### OpenFGA types and relations
 
@@ -279,8 +287,9 @@ Notes on the model:
   grant changes. No Mentorship object needs to hide from staff individually.
 - **Tasks.** A task is its own type because the API addresses a task by its own ID. Its relations
   add no access that the application does not already express: the assignee is always the
-  application's mentee, and a task's `manager` is the application's `reviewer`. Whether to fold
-  tasks into the application is an [open decision](#open-decisions).
+  application's mentee, and a task's `manager` is the application's `reviewer`. Without the type,
+  every task route would have to name the application too, so that the gateway can check it from
+  the URL.
 
 ### What each route checks
 
@@ -319,6 +328,9 @@ check:
 - **`/me` routes act on the caller only.** The ones that take a row ID verify the row is the
   caller's.
 - **State rules.** For example, only a published program accepts applications and invitations.
+- **Public routes return public data only.** The public lists hold published programs and
+  listable profiles. The slug lookup (`GET /programs/resolve/{id}`) answers with a program's ID
+  only when the program is published or the caller submitted it, and with `404` otherwise.
 
 Four routes have no relation to check at the gateway. Each is an exception with its own control:
 
@@ -326,12 +338,15 @@ Four routes have no relation to check at the gateway. Each is an exception with 
 |---|---|---|
 | Create a program | The program does not exist yet, and any signed-in user may propose one | A new program is `pending`. It is not public and accepts nothing until an approver publishes it. Its LF project must exist in project-service |
 | Answer a mentor invitation | The invitee holds no relation on the program yet | The signed link and the check that the caller is the invitee (see [Mentor invitation](#mentor-invitation)) |
-| Upload a program logo | Self Serve uploads the logo right after it creates the program, and the creator's `writer` tuple may not have reached OpenFGA yet | The service allows the upload when the caller is the program's stored Program Admin, and otherwise asks fga-sync whether the caller holds `writer` on the program |
+| Upload a program logo | Self Serve uploads the logo right after it creates the program, and the creator's `writer` tuple may not have reached OpenFGA yet | The service allows the upload when the caller is the program's stored Program Admin, and otherwise asks fga-sync whether the caller holds `writer` on the program. Planned: a `writer` check at the gateway, once the tuples of a new program arrive without that delay ([#394](https://github.com/linuxfoundation/lfx-mentorship/issues/394)) |
 | `/me` routes | The object is the caller | The target comes from the `principal` |
 
 `GET /projects/{uid}/programs` is checked on the project at the gateway. When the caller asks to
 include sub-projects, the service also asks fga-sync which sub-projects the caller may manage and
-returns only those. This list moves to query-service (see [Lists](#lists)).
+returns only those. A gateway rule cannot do this: it checks the one object named in the URL, and
+the sub-projects are not in it. Planned: the list moves to query-service, which filters every
+program by the caller's relations, and this check is removed
+([#541](https://github.com/linuxfoundation/lfx-mentorship/issues/541)).
 
 ### Lists
 
@@ -357,14 +372,20 @@ Before Self Serve can read its lists from query-service, the documents must carr
 show: term dates and counts per program. Application documents hold the applicant's user ID, not
 a name or an email, so a list of applicants also needs a source for display names.
 
+Only programs, applications and tasks have search documents. A list of anything else can move
+only after its type is indexed. The planned change history adds documents for terms and program
+members ([#494](https://github.com/linuxfoundation/lfx-mentorship/issues/494)).
+
 ### Local authentication bypass
 
 For local development the API can skip JWT validation and run every request as a fixed principal.
 It needs two environment variables together: `DISABLED_MOCK_LOCAL_PRINCIPAL` (the principal) and
 `ALLOW_MOCK_LOCAL_PRINCIPAL_BYPASS=true`. The API refuses to start with the first and not the
 second. The Helm chart refuses to render if either is set, unless `allowLocalAuthBypass=true` is
-passed, which no deployed values file does. These two layers are the whole control; a third layer
-in the binary is an [open decision](#open-decisions).
+passed, which no deployed values file does. These two layers are the whole control today.
+Planned: the binary also refuses to start with the bypass when Heimdall validation is configured,
+which it is in every deployed environment
+([#225](https://github.com/linuxfoundation/lfx-mentorship/issues/225)).
 
 ## Outbound credentials
 
@@ -376,18 +397,20 @@ IDs in index documents.
 
 | Credential | Used for | What it allows | How it reaches the service | Rotation |
 |---|---|---|---|---|
-| Database password, role `mentorship` | PostgreSQL | The `mentorship` database | lfx-v2-opentofu creates the database and the role and stores the credential in AWS Secrets Manager. External Secrets Operator copies it to a Kubernetes Secret and re-reads it every 10 minutes. Pods read it as environment variables and restart when it changes | By CloudOps |
+| Database password, role `mentorship` | PostgreSQL | The `mentorship` database | lfx-v2-opentofu creates the database and the role and stores the credential in AWS Secrets Manager. External Secrets Operator copies it to a Kubernetes Secret and re-reads it every 10 minutes. Pods read it as environment variables and restart when it changes | Automatic, every 30 days, by AWS Secrets Manager (set in lfx-v2-opentofu) |
 | IAM role `lfx-mentorship-backend` | S3 | Read, write and delete objects in the two Mentorship buckets | IRSA: the pod's service account gets short-lived AWS credentials. Nothing is stored | Automatic |
-| `INDEXER_SERVICE_TOKEN` | Index messages | The indexer accepts a message that carries it | 1Password, then lfx-secrets-management, AWS Secrets Manager, External Secrets Operator and the Kubernetes Secret | By hand. It is a long-lived token |
-| `LEDGER_API_KEY` | Ledger API | Reading transactions. The Crowdfunding backend uses the same key | The same chain | By hand. The Ledger accepts only API keys |
-| `MENTOR_INVITE_SECRET` | Signing mentor invitation links (HMAC-SHA256). It is never sent anywhere | Creating and verifying links | The same chain. The API refuses to start without it | By hand. Rotating it voids every open invitation link |
+| `INDEXER_SERVICE_TOKEN` | Index messages | The indexer accepts a message that carries it | 1Password, then lfx-secrets-management, AWS Secrets Manager, External Secrets Operator and the Kubernetes Secret | By hand, with no schedule. It is a long-lived token that other first-party services also hold. Planned: replaced by the Heimdall-issued token described below |
+| `LEDGER_API_KEY` | Ledger API | Reading transactions. The Crowdfunding backend uses the same key | The same chain | By hand, with no schedule. The Ledger accepts only API keys today, not a federated or signed-JWT credential |
+| `MENTOR_INVITE_SECRET` | Signing mentor invitation links (HMAC-SHA256). It is never sent anywhere | Creating and verifying links | The same chain. The API refuses to start without it | By hand, with no schedule. Rotating it voids every open invitation link |
 | None | NATS | The platform's NATS accepts any connection from inside the cluster, so this service can publish or request on any subject. That holds for every service on the platform | — | — |
 | None | Crowdfunding API, Heimdall JWKS, Datadog agent | Public or in-cluster reads and telemetry | — | — |
 
 The planned change history relay will present a Heimdall-issued token for
-`lfx-mentorship@clients`, which it reads from a mounted file at each delivery. What issues and
-refreshes that token is not agreed with the platform team yet
-([#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506)). The service will not hold the Heimdall signing key.
+`lfx-mentorship@clients`, which it reads from a mounted file at each delivery. Nothing on the
+platform issues such a token today; what issues and refreshes it is being agreed with the platform
+team in [#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506). The service will not
+hold the Heimdall signing key. Once the token exists, the search document relay presents it too,
+and `INDEXER_SERVICE_TOKEN` is removed.
 
 ## Flows
 
@@ -401,7 +424,7 @@ sequenceDiagram
     participant C as Caller, through Heimdall
     participant API as Mentorship API
     participant PG as PostgreSQL
-    participant R as Relay, in each API pod
+    participant R as Relays, in each API pod
     participant JS as NATS JetStream
     participant F as fga-sync
     participant I as indexer-service
@@ -409,15 +432,17 @@ sequenceDiagram
     C->>API: write, for example accept an application
     API->>PG: one transaction: change the rows, mark the object in fga_outbox, store a document in index_outbox
     API-->>C: 200
-    loop every second
-        R->>PG: claim pending markers and documents
+    par FGA relay, every second
+        R->>PG: claim pending markers
         R->>PG: read the object's current rows
         R->>JS: publish lfx.fga-sync.* with the object's full current access
         JS-->>R: acknowledged
         R->>PG: delete the marker if the object has not changed since the claim
+    and Index relay, every second
+        R->>PG: claim pending documents
         R->>JS: publish lfx.index.* with the stored document and the service token
         JS-->>R: acknowledged
-        R->>PG: mark the document sent
+        R->>PG: mark the document sent if it has not been replaced since the claim
     end
     JS->>F: deliver, one message at a time, in stream order
     F->>F: write the tuples to OpenFGA
@@ -434,6 +459,10 @@ Rules:
 - **Ordering.** Because each message carries the full current state, the last message sent for
   an object is correct whatever was sent before it. fga-sync applies all four subjects in one
   global order.
+- **No order between the two relays.** The FGA relay and the index relay run independently. A
+  document can reach the search index before its tuples reach OpenFGA, or after. query-service
+  checks access when it answers, so a private document that arrives first is not shown to
+  someone whose tuple has not arrived yet.
 - **Duplicates.** Sending the same state twice is harmless: fga-sync replaces an object's tuples
   and ignores a tuple that is already there.
 - **Late events.** A retry never replays an old payload. A marker retried after a later removal
@@ -448,16 +477,37 @@ Rules:
   the cause and puts that one marker back in the queue with the `outbox-repair` command. Nothing
   is dropped silently, and nothing republishes everything on a timer. A member with no LF
   username cannot be put in a tuple, so that marker fails and becomes a dead letter.
-- **Index documents.** The document is built in the same transaction as the change, and the
-  relay sends that stored document. A later change stores a newer one. Retries and dead letters
-  work as for FGA markers. Once JetStream has acknowledged a message, redelivery is the stream's
-  job. Without the service token the relay sends nothing and the documents wait.
+- **Index documents.** `index_outbox` holds one row per object: the latest document, built in
+  the same transaction as the change. A later change replaces the stored document, so an older
+  document never waits in the queue behind a newer one. Retries and dead letters work as for FGA
+  markers. Once JetStream has acknowledged a message, redelivery is the stream's job, and the
+  order in which documents are applied is indexer-service's. Without the service token the relay
+  sends nothing and the documents wait.
+- **Concurrent writes and old values.** Each marker and each document row is unique per object
+  and carries a generation number that every change raises. Relays in different pods claim rows
+  with `FOR UPDATE SKIP LOCKED`, so two relays do not send the same row at once. After a publish,
+  the relay clears the row only if the generation is still the one it claimed. If a change landed
+  in between, the row stays queued and the next pass sends the newer state, so an older value is
+  followed by the newer one and never the other way round. One gap remains. A relay that claims a
+  row and then stalls for more than five minutes loses its claim to another relay. If it wakes up
+  and publishes anyway, its older message can arrive after the newer one. Nothing detects this;
+  the next change to that object corrects it.
 - **Delay.** Tuples and documents arrive after the API has answered, usually within seconds. To
   keep the next request from being denied, the API waits up to 10 seconds after it creates a
   program or an application, until fga-sync reports the creator's tuple, and then answers. If the
   wait runs out it answers anyway.
-- **Rebuild.** Tuples and documents are derived from PostgreSQL, and an object is sent again
-  whenever it changes. There is no command that republishes every object.
+- **Synchronization tactics.** Tuples and documents are derived from PostgreSQL.
+  - *Event-driven refresh:* every change queues its own marker and document, as above. It is the
+    only tactic that runs on its own.
+  - *Backfill:* the legacy import queued a marker and a document for every imported object, and
+    one-off data scripts do the same for the objects they change, through the same outboxes.
+  - *Convergence repair:* none. Nothing compares OpenFGA or the search index with PostgreSQL, and
+    no command republishes every object. An operator can requeue a single dead letter.
+
+  This covers every change the service makes: PostgreSQL is the only source of these tuples and
+  documents, each write queues in its own transaction, and a failure stays visible as a dead
+  letter. It does not cover a tuple or a document that is lost or changed outside the service.
+  Repairing that needs a republish of every object, which does not exist.
 
 ### Mentor invitation
 
@@ -499,7 +549,7 @@ sequenceDiagram
 | Recipient binding | The caller must be signed in. For an account invitation, the caller must be the user named in the link. For an email invitation, auth-service must confirm that the invited address is a verified address of the caller's LF account |
 | A leaked link | A caller who is not signed in gets `401` at the gateway. Anyone signed in as someone else gets `403` and learns nothing. The link is not a credential: it works only together with the invitee's own sign-in |
 | Expiry | None. The link works only while the invitation is open. After an accept, a decline, a revoke or a removal it answers `400` |
-| Revocation | The Program Admin revokes or removes the invitation. Rotating `MENTOR_INVITE_SECRET` voids every open link at once |
+| Revocation | The Program Admin revokes or removes the invitation, and the link stops working because the invitation is closed. The link itself is not cancelled: it signs only the program and the invitee, so it works again if the admin invites the same person again. Rotating `MENTOR_INVITE_SECRET` voids every link at once |
 | Who can send | A caller with `writer` on a published program. A program is published only after LF staff approve it |
 | Limits on sending | One open invitation per person or address per program. Every email goes through email-service at a capped send rate and is copied to a staff inbox. Inviting again resends the email. There is no cooldown on that, and no cap on how many people one program invites. This is an accepted risk: only a Program Admin of a program that LF staff approved can send, the email is a fixed template, and it names the admin who sent it. The contact form and the completion letter do have a cooldown, because any mentee can use them |
 | Finding the invitee | Today the picker (`GET /programs/{id}/mentor-candidates`, `writer` on a published program) returns the LF username, name and picture of Mentorship users whose name or username matches, and of the LF account whose username or verified email is exactly the search text. The first part reaches every Mentorship user, applicants included. The second tells an admin whether an LF account exists. Planned ([#540](https://github.com/linuxfoundation/lfx-mentorship/issues/540)): the picker searches only the public mentor directory; for anyone else the admin invites an exact email address or LF username and learns about the account only from the invitation itself |
@@ -534,7 +584,8 @@ bucket.
 Deletion:
 
 - A user can delete their own row only while nothing else refers to it, such as a membership,
-  an application or a task. The profiles go with it.
+  an application or a task. The profiles go with it. A profile picture stays in the logos bucket
+  (see [S3](#s3)).
 - Deleting a program removes its terms, members, applications and tasks, their tuples, their
   index documents and their files.
 - Nothing purges old applications, tasks or profiles on a schedule.
@@ -550,8 +601,11 @@ Fivetran dashboard, and the Snowflake models are owned by lf-dbt.
 | `lfx-v2-mentorship-attachments-<env>` | Files that mentees submit for tasks. These can be personal | Private, with no CDN. Upload and download go through the API only (`assignee` to upload, `auditor` on the task to download), up to 20 MB |
 
 lfx-v2-opentofu provisions both buckets, CloudFront and the IAM role, the standard platform way.
-Old object versions expire after 30 days. When a row drops a file, the same transaction queues
-the file in `object_deletions`, and a relay deletes it from S3 and retries on failure.
+Old object versions expire after 30 days. When a row drops a program logo or a task file, the
+same transaction queues the file in `object_deletions`, and a relay deletes it from S3 and retries
+on failure. Profile pictures are not covered. They are copies imported from the legacy system,
+and deleting a user or a profile removes the rows but leaves the picture in the bucket. Nothing
+deletes these objects.
 
 ### The user key
 
@@ -564,16 +618,19 @@ tuple (`user:{lfid}`), and unique in `users` without regard to letter case.
 - **Why the API exposes `user_id`.** Rows refer to a person by the UUID, and public pages address
   a mentor or mentee by it (`/mentors/{id}`). The public mentor and mentee responses carry the
   `user_id`, name, picture and profile text, and no LF username or email address. A public program
-  response does carry the LF username of the person who submitted the program.
+  response does carry the LF username of the person who submitted the program. Planned: the field
+  is removed, and the submitter is served only by the route that checks `auditor` on the program
+  ([#553](https://github.com/linuxfoundation/lfx-mentorship/issues/553)).
 - **Why the service keeps a copy of name, email and picture.** Public pages list many mentors and
   mentees to visitors who have no token, and auth-service answers for one account per request.
   Reminder emails are sent by a job, with no user present. Imported profiles also hold names and
   pictures that the LF directory does not have.
 - **How the copy stays fresh.** At each Self Serve login, `PUT /me` replaces the name and picture
   with the LF directory's, and the email with the verified one from the token or else the
-  directory's primary address. Someone who does not sign in keeps the old values. Planned: the service also refreshes a row when auth-service
-  publishes `lfx.user_profile.updated`
-  ([#436](https://github.com/linuxfoundation/lfx-mentorship/issues/436)).
+  directory's primary address. Someone who does not sign in keeps the old values. Planned: the
+  service also refreshes a row when auth-service publishes `lfx.user_profile.updated`
+  ([#436](https://github.com/linuxfoundation/lfx-mentorship/issues/436)). auth-service publishes
+  that event today; this service does not consume it yet.
 
 ## What the service owns and does not own
 
@@ -618,12 +675,8 @@ Platform capabilities and how Mentorship uses them:
 | User rows refresh on `lfx.user_profile.updated` | [#436](https://github.com/linuxfoundation/lfx-mentorship/issues/436) |
 | Lists that depend on the caller move to query-service | [#541](https://github.com/linuxfoundation/lfx-mentorship/issues/541). The scope is agreed with the architecture team first |
 | The mentor picker searches only the public mentor directory | [#540](https://github.com/linuxfoundation/lfx-mentorship/issues/540) |
-
-## Open decisions
-
-| Decision | What is open |
-|---|---|
-| API path naming | The `/mentorship/v1` prefix is interim. The target is either entity paths at the API root with globally unique names (`/mentorship_programs/{uid}`) or a product prefix. This service follows the platform rule once it is set |
-| Tasks as their own type | A task's access is fully expressed by its application today. Folding tasks into the application would key the task routes by the application, check the application's relations, and remove the task tuples |
-| A third guard on the local authentication bypass | The binary could refuse the bypass whenever Heimdall validation is configured, which every deployed environment does |
-| Logo upload authorization | It is checked in the service today because of tuple delay after a create. It returns to a gateway check once a new program's tuples arrive reliably before the upload |
+| The logo upload is checked at the gateway | [#394](https://github.com/linuxfoundation/lfx-mentorship/issues/394) |
+| Public program responses no longer carry the submitter's LF username | [#553](https://github.com/linuxfoundation/lfx-mentorship/issues/553) |
+| A Heimdall-issued service token replaces `INDEXER_SERVICE_TOKEN` | [#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506) delivers the token |
+| The binary refuses the local authentication bypass when Heimdall validation is configured | [#225](https://github.com/linuxfoundation/lfx-mentorship/issues/225) |
+| API paths move to entity names at the API root | Not scheduled |
