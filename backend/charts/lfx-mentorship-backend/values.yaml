@@ -111,7 +111,8 @@ resources:
     memory: 256Mi
 
 # GOMEMLIMIT for the API container: the Go runtime collects garbage harder as it nears this, so
-# finished uploads are freed before the container reaches limits.memory.
+# finished uploads are freed before the container reaches limits.memory. Go's spelling, 200MiB, not
+# Kubernetes' 200Mi, which the runtime refuses to start with.
 goMemoryLimit: 200MiB
 
 autoscaling:

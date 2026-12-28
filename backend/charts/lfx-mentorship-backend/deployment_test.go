@@ -47,11 +47,29 @@ func TestDeploymentSetsGoMemoryLimit(t *testing.T) {
 	}
 }
 
+func TestGoMemoryLimitRejectsKubernetesSpelling(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	out, err := exec.Command("helm", append(deploymentArgs(), "--set", "goMemoryLimit=200Mi")...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "goMemoryLimit must be a Go size") {
+		t.Fatalf("err = %v; want the render refused for goMemoryLimit:\n%s", err, out)
+	}
+}
+
 // renderDeployment renders only the Deployment with the values every render
 // needs plus a two-member roster, overridden by extra --set flags.
 func renderDeployment(t *testing.T, extra ...string) string {
 	t.Helper()
-	args := []string{"template", "x", ".", "-s", "templates/deployment.yaml",
+	out, err := exec.Command("helm", append(deploymentArgs(), extra...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+func deploymentArgs() []string {
+	return []string{"template", "x", ".", "-s", "templates/deployment.yaml",
 		"--set", "image.tag=t",
 		"--set", "secretName=s",
 		"--set", "config.HEIMDALL_JWKS_URL=https://h/jwks",
@@ -61,11 +79,6 @@ func renderDeployment(t *testing.T, extra ...string) string {
 		"--set", "approverTeam.enabled=true",
 		"--set", "approverTeam.members={ada,grace}",
 	}
-	out, err := exec.Command("helm", append(args, extra...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("helm template: %v\n%s", err, out)
-	}
-	return string(out)
 }
 
 var approverChecksumLine = regexp.MustCompile(`checksum/approver-team: ([0-9a-f]{64})`)

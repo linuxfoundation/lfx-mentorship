@@ -247,6 +247,7 @@ All errors return a JSON body:
 | `413 Payload Too Large` | Upload over the file class's size cap |
 | `415 Unsupported Media Type` | Upload whose bytes are not an allowed type for its file class |
 | `416 Range Not Satisfiable` | Download `Range` outside the object |
+| `429 Too Many Requests` | A repeat inside an action's cooldown, or an upload past the memory set aside for uploads |
 | `422 Unprocessable Entity` | Eligibility or business constraint failure |
 | `503 Service Unavailable` | Database unavailable (`/readyz`), or object storage unavailable or not configured (file routes only) |
 | `500 Internal Server Error` | Unexpected server fault |
@@ -2548,6 +2549,7 @@ both added by #161.
 - Uploads are held in memory while they are stored, so each API pod caps them: one user can
   have 21 MiB in flight, all users together 63 MiB. An upload past either cap is refused with
   `429` before its body is read; retry once the others finish.
+  A multipart part whose headers, filename included, exceed 8 KiB is a `400`.
 - Every upload writes a fresh `{uuid}-{filename}` key and never overwrites. The
   superseded object, and any upload that never commits, are deleted through the
   `object_deletions` queue.

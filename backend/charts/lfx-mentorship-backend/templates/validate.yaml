@@ -249,6 +249,9 @@ returns a mock-principal authenticator before parsing the Heimdall settings, so
 requiring them would block the documented local bypass flow
 (see make deploy-kind) for values the service never reads in that mode.
 */}}
+{{- if not (regexMatch "^[1-9][0-9]*(KiB|MiB|GiB)$" (toString .Values.goMemoryLimit)) }}
+{{- fail (printf "values.yaml: goMemoryLimit must be a Go size such as 200MiB, got %q." (toString .Values.goMemoryLimit)) }}
+{{- end }}
 {{- if not $bypassSet }}
 {{- if le (int .Values.config.FGA_RELAY_MAX_ATTEMPTS) 0 }}
 {{- fail "values.yaml: config.FGA_RELAY_MAX_ATTEMPTS must be greater than 0." }}

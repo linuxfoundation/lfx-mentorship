@@ -336,11 +336,16 @@ func TestFileHandler_UploadsAreBoundedInMemory(t *testing.T) {
 
 	codes := make(chan int, 3)
 	start := func(userID string) {
+		t.Helper()
 		go func() {
 			code, _ := upload(userID, largest)
 			codes <- code
 		}()
-		<-storing
+		select {
+		case <-storing:
+		case code := <-codes:
+			t.Fatalf("upload by %s was not admitted: status = %d", userID, code)
+		}
 	}
 	start("u1")
 	refused("second largest upload by one user", "u1")
@@ -409,6 +414,17 @@ func TestFileHandler_UploadTaskFile_BadBodies(t *testing.T) {
 
 	t.Run("missing file part", func(t *testing.T) {
 		body, contentType := multipartBody(t, "attachment", "essay.pdf", []byte("%PDF"))
+		r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
+		r.Header.Set("Content-Type", contentType)
+		w := httptest.NewRecorder()
+		h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d; want 400", w.Code)
+		}
+	})
+
+	t.Run("oversized part headers", func(t *testing.T) {
+		body, contentType := multipartBody(t, "file", strings.Repeat("a", 1<<20)+".pdf", []byte("%PDF"))
 		r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
 		r.Header.Set("Content-Type", contentType)
 		w := httptest.NewRecorder()

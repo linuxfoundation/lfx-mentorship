@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,10 @@ import (
 
 // multipartOverheadBytes is the allowance for boundaries and part headers on top of the file cap.
 const multipartOverheadBytes = 1 << 20
+
+// maxPartHeaderBytes caps a multipart part's headers, filename included. mime/multipart allows 10 MiB,
+// which would be held beside the file and outside the upload budget.
+const maxPartHeaderBytes = 8 << 10
 
 // taskFileFormField is the multipart part that carries a task submission.
 const taskFileFormField = "file"
@@ -218,6 +223,10 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64
 			Error(w, uploadReadError(err, limit))
 			return "", nil, false
 		}
+		if partHeaderBytes(part.Header) > maxPartHeaderBytes {
+			Error(w, fmt.Errorf("%w: part headers are too long; use a shorter file name", domain.ErrInvalidInput))
+			return "", nil, false
+		}
 		if part.FormName() != taskFileFormField {
 			continue
 		}
@@ -233,6 +242,16 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64
 		}
 		return part.FileName(), data, true
 	}
+}
+
+func partHeaderBytes(header textproto.MIMEHeader) int {
+	total := 0
+	for name, values := range header {
+		for _, value := range values {
+			total += len(name) + len(value)
+		}
+	}
+	return total
 }
 
 func uploadReadError(err error, limit int64) error {
