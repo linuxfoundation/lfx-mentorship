@@ -539,7 +539,7 @@ func (n *Notifier) NotifyAdminTasksSubmitted(ctx context.Context, applicationID 
 		if err != nil {
 			return nil, err
 		}
-		return adminMessages(admins, templateAdminTasksSubmitted, "A new mentee submitted application to join "+program.Name+" mentorship program.", templateData{
+		return adminMessages(admins, templateAdminTasksSubmitted, "A new mentee submitted application to join "+subjectName(program.Name)+" mentorship program.", templateData{
 			ProgramName: program.Name,
 			ManageURL:   n.adminProgramURL(program.ID),
 			TermName:    term.Name,
@@ -747,7 +747,7 @@ func (n *Notifier) NotifyMenteeWithdrawn(ctx context.Context, applicationID stri
 			return nil, err
 		}
 		menteeName := fullName(mentee, menteeFallback)
-		return adminMessages(admins, templateAdminMenteeWithdrawn, "A mentee application to "+program.Name+" mentorship was withdrawn.", templateData{
+		return adminMessages(admins, templateAdminMenteeWithdrawn, "A mentee application to "+subjectName(program.Name)+" mentorship was withdrawn.", templateData{
 			ProgramName: program.Name,
 			ManageURL:   n.adminProgramURL(program.ID),
 			TermName:    term.Name,

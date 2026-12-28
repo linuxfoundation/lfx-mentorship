@@ -15,9 +15,9 @@ const (
 	// maxEmailNameLength caps a program's or person's name in an email, in characters. It matches
 	// the cap on stored names, so it mostly shortens names stored before that cap.
 	maxEmailNameLength = 255
-	// maxSubjectNameLength caps a name inside a subject, in characters, so the wording around it,
-	// such as "was approved", is never cut off.
-	maxSubjectNameLength = 100
+	// maxSubjectNameLength caps a name inside a subject, in characters. Two names at the cap fit in
+	// maxSubjectLength with the longest wording, so an ending such as "was approved" is never cut off.
+	maxSubjectNameLength = 80
 	// maxSubjectLength caps a whole subject, in characters, with the prefix on a copy included.
 	maxSubjectLength = 255
 )

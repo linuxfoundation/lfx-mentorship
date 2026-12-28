@@ -97,6 +97,32 @@ func TestNotify_LongProgramNameKeepsOutcomeInSubject(t *testing.T) {
 	}
 }
 
+func TestNotify_LongNamesKeepWholeAdminSubject(t *testing.T) {
+	name := strings.Repeat("x", maxSubjectNameLength-1) + "…"
+	for want, notify := range map[string]func(*Notifier){
+		name + " accepted your invitation to become a mentor for the " + name + " mentorship project.": func(n *Notifier) {
+			n.NotifyAdminMentorAccepted(context.Background(), "p1", "mentor")
+		},
+		"A new mentee submitted application to join " + name + " mentorship program.": func(n *Notifier) {
+			n.NotifyAdminTasksSubmitted(context.Background(), "a1")
+		},
+		"A mentee application to " + name + " mentorship was withdrawn.": func(n *Notifier) {
+			n.NotifyMenteeWithdrawn(context.Background(), "a1")
+		},
+	} {
+		f := newFixture()
+		f.program.Name = strings.Repeat("x", maxEmailNameLength)
+		f.users.users["mentor"].Name = strPtr(strings.Repeat("x", maxEmailNameLength))
+		f.members.members = []*models.ProgramMember{{UserID: "admin1"}}
+
+		notify(f.n)
+
+		if got := byRecipient(f.wait(t))["admin1@linuxfoundation.org"].Subject; got != want {
+			t.Errorf("subject = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestCopies_CapsSubjectWithPrefix(t *testing.T) {
 	n := &Notifier{copyInbox: testCopyInbox}
 

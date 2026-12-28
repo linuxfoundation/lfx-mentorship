@@ -39,7 +39,7 @@ The full research is in the comments on [linuxfoundation/lfx-self-serve#2188](ht
 | No attachments, CC, or BCC | Nothing on the checklist needs them. One message per recipient. |
 | Non-prod recipient allowlist | Dev and staging deliver only to `linuxfoundation.org`. A blocked recipient gets a normal success reply with empty `email_id` and `group_id`, not an error — treat it as sent, and test with `linuxfoundation.org` addresses, including the staff inboxes. |
 | Headers | The relay strips CR/LF and encodes the subject, so no header sanitiser is needed here. |
-| Names | Program, term, and people's names are user-written and mailed from the platform's own address. The API rejects a program or person name with a control character or a URL, and `render` cleans all three: it drops URL schemes, puts a zero-width space after the dots of a domain or IPv4 address so mail clients do not link it, and caps names and subjects at 255 characters. A name inside a subject is capped at 100, so the wording after it is never cut off. |
+| Names | Program, term, and people's names are user-written and mailed from the platform's own address. The API rejects a program or person name with a control character or a URL, and `render` cleans all three: it drops URL schemes, puts a zero-width space after the dots of a domain or IPv4 address so mail clients do not link it, and caps names and subjects at 255 characters. A name inside a subject is capped at 80, so the wording after it is never cut off. |
 
 ## Parity checklist
 
