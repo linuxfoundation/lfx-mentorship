@@ -23,6 +23,9 @@ func TestCleanName(t *testing.T) {
 		"hthttps://tps://evil.test": "evil.\u200btest",
 		"Ada\r\nBcc:\tx":            "Ada Bcc: x",
 		"":                          "",
+		"https:https:////1.2.3.4/x": "https: //1.2.3.4/x",
+		"evil.भारत":                 "evil.\u200bभारत",
+		"Ada\u202Eevil":             "Ada evil",
 	} {
 		if got := cleanName(in); got != want {
 			t.Errorf("cleanName(%q) = %q, want %q", in, got, want)
@@ -65,6 +68,24 @@ func TestNotify_StoredNamesAreNotLinks(t *testing.T) {
 		}
 	}
 	mustContain(t, "review text", byRecipient(sent)[testReviewInbox].Text, "by Click user."+linkBreak+"evil."+linkBreak+"test (mentor@linuxfoundation.org)")
+}
+
+func TestWithCleanNames_CleansEveryName(t *testing.T) {
+	const name, want = "a.test", "a." + linkBreak + "test"
+	got := templateData{
+		RecipientName: name, ProgramName: name, TermName: name, MenteeName: name, MentorName: name,
+		InviterName: name, SubmitterName: name, AlsoSentTo: name,
+	}.withCleanNames()
+
+	for field, value := range map[string]string{
+		"RecipientName": got.RecipientName, "ProgramName": got.ProgramName, "TermName": got.TermName,
+		"MenteeName": got.MenteeName, "MentorName": got.MentorName, "InviterName": got.InviterName,
+		"SubmitterName": got.SubmitterName, "AlsoSentTo": got.AlsoSentTo,
+	} {
+		if value != want {
+			t.Errorf("%s = %q, want %q", field, value, want)
+		}
+	}
 }
 
 func TestWithCleanNames_LeavesCallerDataUnchanged(t *testing.T) {

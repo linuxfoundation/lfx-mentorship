@@ -207,6 +207,9 @@ func TestUserService_Update_NameContent(t *testing.T) {
 		"WWW.evil.test":                  false,
 		"Ada\r\nBcc: x":                  false,
 		"Ada\x00":                        false,
+		"Ada\u202Eevil":                  false,
+		"Ada\u2066evil":                  false,
+		"علی\u200Cرضا":                   true,
 	} {
 		_, err := svc.Update(context.Background(), "user-1", models.UserUpdateInput{Name: &name})
 		if valid && err != nil {

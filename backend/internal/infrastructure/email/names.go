@@ -6,13 +6,14 @@ package email
 import (
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
 )
 
 const (
 	// maxEmailNameLength caps a program's or person's name in an email, in characters. It matches
-	// the cap on stored names, so it only shortens names stored before that cap.
+	// the cap on stored names, so it mostly shortens names stored before that cap.
 	maxEmailNameLength = 255
 	// maxSubjectLength caps a subject, in characters; one that holds two long names passes it.
 	maxSubjectLength = 255
@@ -24,7 +25,8 @@ const linkBreak = "\u200b"
 
 var (
 	urlSchemePattern = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://`)
-	domainDotPattern = regexp.MustCompile(`\.(\pL\pL)`)
+	// The second character may be a combining mark, as in the domain .भारत.
+	domainDotPattern = regexp.MustCompile(`\.(\pL[\pL\pM])`)
 )
 
 // unlink makes user-written text safe to mail from the platform's own address: it turns control
@@ -32,12 +34,13 @@ var (
 // The service layer rejects new names with a URL, but not bare domains, and older rows may hold either.
 func unlink(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if domain.IsNameControl(r) {
 			return ' '
 		}
 		return r
 	}, s)
-	s = urlSchemePattern.ReplaceAllString(s, "")
+	// A space, so the text on either side cannot join into another scheme.
+	s = urlSchemePattern.ReplaceAllString(s, " ")
 	s = domainDotPattern.ReplaceAllString(s, "."+linkBreak+"$1")
 	return strings.Join(strings.Fields(s), " ")
 }
@@ -54,10 +57,10 @@ func cleanName(name string) string {
 	return truncate(unlink(name), maxEmailNameLength)
 }
 
-// withCleanNames returns d with every program and person name cleaned. The slices are copied
+// withCleanNames returns d with every program, term, and person name cleaned. The slices are copied
 // because the caller renders the same data for several recipients.
 func (d templateData) withCleanNames() templateData {
-	for _, name := range []*string{&d.RecipientName, &d.ProgramName, &d.MenteeName, &d.MentorName, &d.InviterName, &d.SubmitterName} {
+	for _, name := range []*string{&d.RecipientName, &d.ProgramName, &d.TermName, &d.MenteeName, &d.MentorName, &d.InviterName, &d.SubmitterName} {
 		*name = cleanName(*name)
 	}
 	d.AlsoSentTo = unlink(d.AlsoSentTo) // a list of names, so the cap on one does not apply

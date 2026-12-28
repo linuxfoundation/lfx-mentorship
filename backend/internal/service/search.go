@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain"
@@ -44,7 +43,7 @@ func validateName(field string, value *string) error {
 		return nil
 	case utf8.RuneCountInString(*value) > maxNameLength:
 		return fmt.Errorf("%w: %s must be at most %d characters", domain.ErrInvalidInput, field, maxNameLength)
-	case strings.ContainsFunc(*value, unicode.IsControl):
+	case strings.ContainsFunc(*value, domain.IsNameControl):
 		return fmt.Errorf("%w: %s must not contain control characters", domain.ErrInvalidInput, field)
 	case nameURLPattern.MatchString(*value):
 		return fmt.Errorf("%w: %s must not contain a URL", domain.ErrInvalidInput, field)
