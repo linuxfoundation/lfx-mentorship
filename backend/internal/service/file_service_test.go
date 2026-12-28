@@ -339,6 +339,30 @@ func TestFileService_DownloadProgramLogo(t *testing.T) {
 	})
 }
 
+func TestFileService_AuthorizeTaskFileUpload(t *testing.T) {
+	inProgress := &models.Task{ID: "t1", AssigneeID: "mentee", Status: models.TaskStatusInProgress}
+	tests := []struct {
+		name  string
+		store *fakeObjectStore
+		tasks *stubTaskAccess
+		want  error
+	}{
+		{"assignee", &fakeObjectStore{}, &stubTaskAccess{task: inProgress}, nil},
+		{"storage not configured", nil, &stubTaskAccess{task: inProgress}, domain.ErrUpstreamUnavailable},
+		{"task not found", &fakeObjectStore{}, &stubTaskAccess{err: domain.ErrTaskNotFound}, domain.ErrTaskNotFound},
+		{"not the assignee", &fakeObjectStore{}, &stubTaskAccess{task: &models.Task{AssigneeID: "other", Status: models.TaskStatusInProgress}}, domain.ErrForbidden},
+		{"complete task", &fakeObjectStore{}, &stubTaskAccess{task: &models.Task{AssigneeID: "mentee", Status: models.TaskStatusComplete}}, domain.ErrStateLocked},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fileSvcDeps{attachments: tc.store, tasks: tc.tasks}
+			if err := d.build().AuthorizeTaskFileUpload(context.Background(), "t1", "mentee"); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v; want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestFileService_UploadTaskFile(t *testing.T) {
 	t.Run("assignee stores a private object", func(t *testing.T) {
 		d := &fileSvcDeps{
