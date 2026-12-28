@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/textproto"
 	"strconv"
 	"strings"
 
@@ -26,9 +25,9 @@ import (
 // multipartOverheadBytes is the allowance for boundaries and part headers on top of the file cap.
 const multipartOverheadBytes = 1 << 20
 
-// maxPartHeaderBytes caps a multipart part's headers, filename included. mime/multipart allows 10 MiB,
-// which would be held beside the file and outside the upload budget.
-const maxPartHeaderBytes = 8 << 10
+// maxBytesBeforeFile caps what a multipart body may send before the file's content: other fields and
+// the file part's headers. mime/multipart parses up to 10 MiB of headers per part into memory.
+const maxBytesBeforeFile = 16 << 10
 
 // taskFileFormField is the multipart part that carries a task submission.
 const taskFileFormField = "file"
@@ -207,7 +206,8 @@ func readUploadBody(w http.ResponseWriter, r *http.Request, limit, size int64) (
 // readMultipartFile streams the multipart body to the file part without spilling to disk, size
 // being the body's uploadSize.
 func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64) (string, []byte, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, limit+multipartOverheadBytes)
+	body := &io.LimitedReader{R: http.MaxBytesReader(w, r.Body, limit+multipartOverheadBytes), N: maxBytesBeforeFile}
+	r.Body = io.NopCloser(body)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		Error(w, fmt.Errorf("%w: body must be multipart/form-data", domain.ErrInvalidInput))
@@ -215,6 +215,11 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64
 	}
 	for {
 		part, err := reader.NextPart()
+		if err != nil && body.N <= 0 {
+			Error(w, fmt.Errorf("%w: the %q part must start within the first %d KB of the body; use a shorter file name",
+				domain.ErrInvalidInput, taskFileFormField, maxBytesBeforeFile>>10))
+			return "", nil, false
+		}
 		if errors.Is(err, io.EOF) {
 			Error(w, fmt.Errorf("%w: a %q file part is required", domain.ErrInvalidInput, taskFileFormField))
 			return "", nil, false
@@ -223,14 +228,11 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64
 			Error(w, uploadReadError(err, limit))
 			return "", nil, false
 		}
-		if partHeaderBytes(part.Header) > maxPartHeaderBytes {
-			Error(w, fmt.Errorf("%w: part headers are too long; use a shorter file name", domain.ErrInvalidInput))
-			return "", nil, false
-		}
 		if part.FormName() != taskFileFormField {
 			continue
 		}
 		defer func() { _ = part.Close() }()
+		body.N = limit + multipartOverheadBytes // the file's own cap applies from here
 		data, err := readSized(io.LimitReader(part, limit+1), min(size, limit+1))
 		if err != nil {
 			Error(w, uploadReadError(err, limit))
@@ -242,16 +244,6 @@ func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64
 		}
 		return part.FileName(), data, true
 	}
-}
-
-func partHeaderBytes(header textproto.MIMEHeader) int {
-	total := 0
-	for name, values := range header {
-		for _, value := range values {
-			total += len(name) + len(value)
-		}
-	}
-	return total
 }
 
 func uploadReadError(err error, limit int64) error {

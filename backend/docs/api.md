@@ -2549,7 +2549,8 @@ both added by #161.
 - Uploads are held in memory while they are stored, so each API pod caps them: one user can
   have 21 MiB in flight, all users together 63 MiB. An upload past either cap is refused with
   `429` before its body is read; retry once the others finish.
-  A multipart part whose headers, filename included, exceed 8 KiB is a `400`.
+  Every upload counts as at least 512 KiB. A task file's part must start within the first
+  16 KiB of the body, or the upload is a `400`.
 - Every upload writes a fresh `{uuid}-{filename}` key and never overwrites. The
   superseded object, and any upload that never commits, are deleted through the
   `object_deletions` queue.

@@ -423,14 +423,23 @@ func TestFileHandler_UploadTaskFile_BadBodies(t *testing.T) {
 		}
 	})
 
-	t.Run("oversized part headers", func(t *testing.T) {
-		body, contentType := multipartBody(t, "file", strings.Repeat("a", 1<<20)+".pdf", []byte("%PDF"))
-		r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
-		r.Header.Set("Content-Type", contentType)
-		w := httptest.NewRecorder()
-		h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d; want 400", w.Code)
+	t.Run("oversized part headers are refused unparsed", func(t *testing.T) {
+		for name, header := range map[string]string{
+			"long file name":     "Content-Disposition: form-data; name=\"file\"; filename=\"" + strings.Repeat("a", 1<<20) + "\"\r\n",
+			"many short headers": strings.Repeat("a:\r\n", 1<<18),
+		} {
+			body := strings.NewReader("--b\r\n" + header + "\r\n%PDF\r\n--b--\r\n")
+			size := body.Len()
+			r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
+			r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+			w := httptest.NewRecorder()
+			h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "first 16 KB") {
+				t.Errorf("%s: status = %d, body = %s; want 400 for the header size", name, w.Code, w.Body)
+			}
+			if read := size - body.Len(); read > 32<<10 {
+				t.Errorf("%s: read %d bytes; want the body abandoned at the cap", name, read)
+			}
 		}
 	})
 

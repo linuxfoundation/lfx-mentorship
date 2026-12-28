@@ -18,6 +18,9 @@ const (
 	// maxPodUploadBytes caps what all uploads in this process hold in memory at once. Uploads
 	// are buffered whole, so it must stay well under the chart's resources.limits.memory.
 	maxPodUploadBytes = 3 * maxUserUploadBytes
+	// minUploadBytes is the least an upload reserves. Even a tiny one costs its parsed headers and
+	// its connections, so counting only its bytes would admit thousands at once.
+	minUploadBytes = 512 << 10
 )
 
 // uploadBudget bounds the memory spent on upload bodies, however many clients upload at once.
@@ -34,6 +37,7 @@ func newUploadBudget() *uploadBudget {
 // reserve sets size bytes aside for a user's upload until release is called. It refuses rather
 // than waits, since a queued request would hold memory of its own.
 func (b *uploadBudget) reserve(userID string, size int64) (release func(), err error) {
+	size = max(size, minUploadBytes)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.byUser[userID]+size > maxUserUploadBytes {
