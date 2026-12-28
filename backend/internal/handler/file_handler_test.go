@@ -423,6 +423,22 @@ func TestFileHandler_UploadTaskFile_BadBodies(t *testing.T) {
 		}
 	})
 
+	t.Run("oversized boundary", func(t *testing.T) {
+		boundary := strings.Repeat("b", 1<<19)
+		body := strings.NewReader("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\n%PDF\r\n--" + boundary + "--\r\n")
+		size := body.Len()
+		r := httptest.NewRequest(http.MethodPost, "/v1/tasks/t1/file-upload", body)
+		r.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
+		w := httptest.NewRecorder()
+		h.UploadTaskFile(w, withPrincipal(requestWithChiParam(r, "id", "t1"), "mentee"))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Content-Type is too long") {
+			t.Fatalf("status = %d, body = %s; want 400 for the Content-Type", w.Code, w.Body)
+		}
+		if body.Len() != size {
+			t.Fatalf("read %d bytes; want the body untouched", size-body.Len())
+		}
+	})
+
 	t.Run("oversized part headers are refused unparsed", func(t *testing.T) {
 		for name, header := range map[string]string{
 			"long file name":     "Content-Disposition: form-data; name=\"file\"; filename=\"" + strings.Repeat("a", 1<<20) + "\"\r\n",

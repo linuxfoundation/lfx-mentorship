@@ -29,6 +29,10 @@ const multipartOverheadBytes = 1 << 20
 // the file part's headers. mime/multipart parses up to 10 MiB of headers per part into memory.
 const maxBytesBeforeFile = 16 << 10
 
+// maxMultipartContentTypeBytes leaves ample room for a boundary, which RFC 2046 caps at 70 characters.
+// mime/multipart does not enforce that, and copies the boundary before it reads the body.
+const maxMultipartContentTypeBytes = 256
+
 // taskFileFormField is the multipart part that carries a task submission.
 const taskFileFormField = "file"
 
@@ -206,6 +210,10 @@ func readUploadBody(w http.ResponseWriter, r *http.Request, limit, size int64) (
 // readMultipartFile streams the multipart body to the file part without spilling to disk, size
 // being the body's uploadSize.
 func readMultipartFile(w http.ResponseWriter, r *http.Request, limit, size int64) (string, []byte, bool) {
+	if len(r.Header.Get("Content-Type")) > maxMultipartContentTypeBytes {
+		Error(w, fmt.Errorf("%w: Content-Type is too long", domain.ErrInvalidInput))
+		return "", nil, false
+	}
 	body := &io.LimitedReader{R: http.MaxBytesReader(w, r.Body, limit+multipartOverheadBytes), N: maxBytesBeforeFile}
 	r.Body = io.NopCloser(body)
 	reader, err := r.MultipartReader()
