@@ -1,0 +1,81 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package email
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
+)
+
+func TestCleanName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Kernel <Dev>":              "Kernel <Dev>",
+		"J.R. O'Neil":               "J.R. O'Neil",
+		"Go v1.26":                  "Go v1.26",
+		"Node.js":                   "Node.\u200bjs",
+		"https://evil.test/login":   "evil.\u200btest/login",
+		"HTTP://www.evil.co.uk":     "www.\u200bevil.\u200bco.\u200buk",
+		"hthttps://tps://evil.test": "evil.\u200btest",
+		"Ada\r\nBcc:\tx":            "Ada Bcc: x",
+		"":                          "",
+	} {
+		if got := cleanName(in); got != want {
+			t.Errorf("cleanName(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	atCap := strings.Repeat("é", maxEmailNameLength)
+	if got := cleanName(atCap); got != atCap {
+		t.Errorf("a name at the cap was changed to %q", got)
+	}
+	if got := cleanName(atCap + "é"); utf8.RuneCountInString(got) != maxEmailNameLength || !strings.HasSuffix(got, "é…") {
+		t.Errorf("a name over the cap became %d characters: %q", utf8.RuneCountInString(got), got)
+	}
+}
+
+// Names stored before the service rejected URLs must still not reach an inbox as links.
+func TestNotify_StoredNamesAreNotLinks(t *testing.T) {
+	f := newFixture()
+	f.program.Name = "Re-verify at https://program.evil.test\r\n" + strings.Repeat("x", 300)
+	f.users.users["mentor"].Name = strPtr("Click https://user.evil.test")
+	f.users.users["admin1"].Name = strPtr("https://admin.evil.test")
+	f.members.members = []*models.ProgramMember{{UserID: "admin1"}}
+
+	f.n.NotifyProgramSubmitted(context.Background(), "p1", "mentor")
+	f.n.NotifyAdminMentorAccepted(context.Background(), "p1", "mentor")
+	f.n.NotifyMenteeAccepted(context.Background(), "a1", "")
+
+	sent := f.wait(t)
+	if len(sent) != 6 {
+		t.Fatalf("sent %d messages, want 6", len(sent))
+	}
+	for _, msg := range sent {
+		if strings.ContainsAny(msg.Subject, "\r\n") || utf8.RuneCountInString(msg.Subject) > maxSubjectLength {
+			t.Errorf("subject to %s is not one bounded line: %q", msg.To, msg.Subject)
+		}
+		for part, body := range map[string]string{"subject": msg.Subject, "text": msg.Text, "html": msg.HTML} {
+			if strings.Contains(body, "evil.test") || strings.Contains(body, "https://program") || strings.Contains(body, "https://user") || strings.Contains(body, "https://admin") {
+				t.Errorf("%s to %s carries a name as a link:\n%s", part, msg.To, body)
+			}
+		}
+	}
+	mustContain(t, "review text", byRecipient(sent)[testReviewInbox].Text, "by Click user."+linkBreak+"evil."+linkBreak+"test (mentor@linuxfoundation.org)")
+}
+
+func TestWithCleanNames_LeavesCallerDataUnchanged(t *testing.T) {
+	data := templateData{MentorNames: []string{"a.test"}, ProgramAdmins: []adminContact{{Name: "b.test", Email: "b@example.org"}}}
+
+	got := data.withCleanNames()
+
+	if data.MentorNames[0] != "a.test" || data.ProgramAdmins[0].Name != "b.test" {
+		t.Errorf("caller's data changed: %+v", data)
+	}
+	if got.MentorNames[0] != "a."+linkBreak+"test" || got.ProgramAdmins[0] != (adminContact{Name: "b." + linkBreak + "test", Email: "b@example.org"}) {
+		t.Errorf("cleaned = %+v", got)
+	}
+}

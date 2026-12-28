@@ -47,7 +47,8 @@ func (s *UserService) SetAccountDirectory(directory domain.AccountDirectory) {
 // its current values replace the stored ones; the token and the body supply
 // only what the directory does not have. A failed lookup is logged and never
 // fails the sign-in: the token's values are stored and the next sign-in
-// refreshes the rest.
+// refreshes the rest. A name that validateName rejects is left out for the same
+// reason: the user may not be able to change it before signing in.
 //
 // A token email is verified at the gateway, so it replaces the stored one and
 // reclaims the address from any stale row. Without one, the directory's
@@ -68,13 +69,10 @@ func (s *UserService) Bootstrap(ctx context.Context, lfid string, input models.U
 		slog.WarnContext(ctx, "bootstrap rejected: the principal is an identity provider subject, not an LF username")
 		return nil, fmt.Errorf("%w: your sign-in did not include your LF username; sign out and sign in again", domain.ErrIneligible)
 	}
-	if err := validateUserNames(input.Name, input.GivenName, input.FamilyName); err != nil {
-		return nil, err
-	}
 	ctx, span := userSvcTracer.Start(ctx, "UserService.Bootstrap")
 	defer span.End()
 
-	write := models.UserCreateInput{LFID: &lfid, Email: input.Email, Name: input.Name, GivenName: input.GivenName, FamilyName: input.FamilyName, AvatarURL: input.AvatarURL}
+	write := models.UserCreateInput{LFID: &lfid, Email: input.Email, Name: validNameOrNil(input.Name), GivenName: validNameOrNil(input.GivenName), FamilyName: validNameOrNil(input.FamilyName), AvatarURL: input.AvatarURL}
 	var user *models.User
 	var err error
 	if write.Email == nil && s.directory != nil {
@@ -101,9 +99,9 @@ func (s *UserService) refreshProfile(ctx context.Context, lfid string, write *mo
 	account, err := s.directory.Account(ctx, lfid)
 	switch {
 	case err == nil:
-		preferValue(&write.Name, boundedName(account.Name))
-		preferValue(&write.GivenName, boundedName(account.GivenName))
-		preferValue(&write.FamilyName, boundedName(account.FamilyName))
+		preferValue(&write.Name, validNameOrNil(account.Name))
+		preferValue(&write.GivenName, validNameOrNil(account.GivenName))
+		preferValue(&write.FamilyName, validNameOrNil(account.FamilyName))
 		preferValue(&write.AvatarURL, account.AvatarURL)
 	case errors.Is(err, domain.ErrAccountNotFound):
 	default:
@@ -173,7 +171,7 @@ func (s *UserService) directoryEmail(ctx context.Context, lfid string) *string {
 // account the directory does not know (an M2M client, say) is not an error;
 // a lookup that fails is returned alongside whatever was filled, so a caller
 // can tell "the directory has nothing more" from "the directory did not answer".
-// A directory name longer than maxNameLength is left out.
+// A directory name that validateName rejects is left out.
 func (s *UserService) ResolveIdentity(ctx context.Context, lfid string, input models.UserUpdateInput) (models.UserUpdateInput, error) {
 	if s.directory == nil {
 		return input, nil
@@ -183,9 +181,9 @@ func (s *UserService) ResolveIdentity(ctx context.Context, lfid string, input mo
 		account, err := s.directory.Account(ctx, lfid)
 		switch {
 		case err == nil:
-			fillMissing(&input.Name, boundedName(account.Name))
-			fillMissing(&input.GivenName, boundedName(account.GivenName))
-			fillMissing(&input.FamilyName, boundedName(account.FamilyName))
+			fillMissing(&input.Name, validNameOrNil(account.Name))
+			fillMissing(&input.GivenName, validNameOrNil(account.GivenName))
+			fillMissing(&input.FamilyName, validNameOrNil(account.FamilyName))
 			fillMissing(&input.AvatarURL, account.AvatarURL)
 		case errors.Is(err, domain.ErrAccountNotFound):
 		default:

@@ -167,21 +167,81 @@ func TestUserService_Update_NameLength(t *testing.T) {
 	}
 }
 
-func TestUserService_Bootstrap_RejectsLongName(t *testing.T) {
-	called := false
+// A user may not be able to change their LF name before signing in, so a bad one never blocks it.
+func TestUserService_Bootstrap_DropsInvalidNames(t *testing.T) {
+	var stored models.UserCreateInput
 	svc := service.NewUserService(&stubUserRepository{
-		bootstrap: func(context.Context, models.UserCreateInput) (*models.User, error) {
-			called = true
+		bootstrap: func(_ context.Context, input models.UserCreateInput) (*models.User, error) {
+			stored = input
 			return &models.User{}, nil
 		},
 	})
-	name := longestName + "é"
-	_, err := svc.Bootstrap(context.Background(), "lfid", models.UserUpdateInput{Name: &name})
-	if !errors.Is(err, domain.ErrInvalidInput) {
-		t.Errorf("err = %v; want ErrInvalidInput", err)
+	long, withURL, family := longestName+"é", "Verify at https://evil.example", "Lovelace"
+	input := models.UserUpdateInput{Name: &long, GivenName: &withURL, FamilyName: &family, Email: ptr("ada@example.org")}
+	if _, err := svc.Bootstrap(context.Background(), "ada", input); err != nil {
+		t.Fatalf("Bootstrap: %v", err)
 	}
-	if called {
-		t.Error("repository bootstrap should not be called for a long name")
+	if stored.Name != nil || stored.GivenName != nil || stored.FamilyName == nil || *stored.FamilyName != family {
+		t.Errorf("stored = %+v; want the invalid names left out and the family name kept", stored)
+	}
+}
+
+func TestUserService_Update_NameContent(t *testing.T) {
+	svc := service.NewUserService(&stubUserRepository{
+		update: func(context.Context, string, models.UserUpdateInput) (*models.User, error) {
+			return &models.User{}, nil
+		},
+	})
+	for name, valid := range map[string]bool{
+		"Ada Lovelace":                   true,
+		"J.R. O'Neil-Smith":              true,
+		"أحمد 李雷":                        true,
+		"Node.js":                        true,
+		"kubernetes.io: Docs":            true,
+		"CI/CD Pipelines":                true,
+		"Awww. Cute":                     true,
+		"Re-verify at https://evil.test": false,
+		"HTTP://evil.test":               false,
+		"ftp://evil.test":                false,
+		"see www.evil.test":              false,
+		"WWW.evil.test":                  false,
+		"Ada\r\nBcc: x":                  false,
+		"Ada\x00":                        false,
+	} {
+		_, err := svc.Update(context.Background(), "user-1", models.UserUpdateInput{Name: &name})
+		if valid && err != nil {
+			t.Errorf("Update(%q) err = %v; want nil", name, err)
+		}
+		if !valid && (!errors.Is(err, domain.ErrInvalidInput) || !strings.Contains(err.Error(), "name must not contain")) {
+			t.Errorf("Update(%q) err = %v; want ErrInvalidInput naming the field", name, err)
+		}
+	}
+}
+
+func TestProgramService_RejectsURLInName(t *testing.T) {
+	const name = "ACTION REQUIRED: re-verify at https://evil.test"
+	projectUID := "8f14e45f-ceea-467f-9575-1b2c3d4e5f60"
+	svc := newProgramSvc(&stubProgRepo{}, &stubTermRepo{}, &stubAppRepo{})
+
+	for op, call := range map[string]func() error{
+		"Create": func() error {
+			_, err := svc.Create(context.Background(), models.ProgramCreateInput{Name: name, Slug: "action-required", ProjectUID: &projectUID})
+			return err
+		},
+		"CreateEnrollment": func() error {
+			enrollment := enrollmentWithProjectMetadata(projectUID)
+			enrollment.Program.Name = name
+			_, err := svc.CreateEnrollment(context.Background(), enrollment)
+			return err
+		},
+		"Update": func() error {
+			_, err := svc.Update(context.Background(), "program-1", models.ProgramUpdateInput{Name: ptr(name)})
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, domain.ErrInvalidInput) || !strings.Contains(err.Error(), "name must not contain a URL") {
+			t.Errorf("%s err = %v; want ErrInvalidInput for the URL in the name", op, err)
+		}
 	}
 }
 
