@@ -13,10 +13,10 @@ import (
 )
 
 // directoryFixture is a published program with an active mentor and an accepted mentee, both with profiles.
-func directoryFixture(t *testing.T) (mentor, mentee *actor) {
+func directoryFixture(t *testing.T) (p *program, mentor, mentee *actor) {
 	t.Helper()
 	admin := signIn(t, "admin")
-	p := publishProgram(t, admin, "Directory Program")
+	p = publishProgram(t, admin, "Directory Program")
 	mentor = signIn(t, "dir-mentor")
 	mentor.mustJSON(t, http.MethodPut, "/me/profiles/mentor", map[string]any{
 		"first_name": "Dir", "introduction": "I mentor Go", "skill_set": map[string]any{"skills": []string{"Go"}},
@@ -26,12 +26,12 @@ func directoryFixture(t *testing.T) (mentor, mentee *actor) {
 	registerMentee(t, mentee)
 	app := apply(t, mentee, p)
 	admin.mustJSON(t, http.MethodPatch, "/applications/"+app.ID+"/status", map[string]any{"status": "accepted", "attendance_type": "full_time"}, http.StatusOK, nil)
-	return mentor, mentee
+	return p, mentor, mentee
 }
 
 func TestE2EPublicDirectories(t *testing.T) {
 	reset(t)
-	mentor, mentee := directoryFixture(t)
+	p, mentor, mentee := directoryFixture(t)
 	anon := anonymous()
 
 	t.Run("mentees", func(t *testing.T) {
@@ -74,6 +74,11 @@ func TestE2EPublicDirectories(t *testing.T) {
 		if detail.UserID != mentee.ID {
 			t.Fatalf("mentee detail: %+v", detail)
 		}
+		// Applying alone does not make a mentee public.
+		applicant := signIn(t, "dir-applicant")
+		registerMentee(t, applicant)
+		apply(t, applicant, p)
+		anon.call(t, http.MethodGet, "/mentees/"+applicant.ID, nil).expect(http.StatusNotFound)
 		anon.call(t, http.MethodGet, "/mentees/not-a-uuid", nil).expect(http.StatusBadRequest)
 		anon.call(t, http.MethodGet, "/mentees/00000000-0000-4000-8000-000000000000", nil).expect(http.StatusNotFound)
 	})
@@ -260,7 +265,7 @@ func TestE2EProfilePicture(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reset(t)
-			mentor, mentee := directoryFixture(t)
+			_, mentor, mentee := directoryFixture(t)
 			for _, p := range []struct {
 				id, profileType, avatar string
 				logo                    *string

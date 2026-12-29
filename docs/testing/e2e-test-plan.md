@@ -87,7 +87,7 @@ The test accounts use external inboxes, so the run did not check emails.
 | 1.3 | Program detail | Opens by slug and by UUID; Overview, Terms, Mentors, Mentees and Sponsors tabs; no emails shown | ❌ Sponsors tab ([F1](#findings)) | ✅ |
 | 1.4 | Apply while logged out | "Sign in to apply" dialog, then Self Serve `/mentorship/mentee/apply` with `programId` and `programTermId` | ✅ | — |
 | 1.5 | Donate | Opens the program's Crowdfunding initiative | ❌ 404 for programs without an initiative ([F1](#findings)) | — |
-| 1.6 | Mentor and mentee directories | Search, Load More, mentee status tabs, profile pages, no contact details; an unknown ID gives 404 | ✅ | ✅ |
+| 1.6 | Mentor and mentee directories | Search, Load More, mentee status tabs, profile pages, no contact details; an unknown ID, or a mentee who was never accepted, gives 404 | ✅ | ✅ |
 | 1.7 | Enroll page | "Enroll a Program in LFX" opens Self Serve `/mentorship/admin/enroll` | ✅ | — |
 | 1.8 | Unknown program | 404 page | ✅ | ✅ |
 | 1.9 | Mobile, 390 px wide | No horizontal scroll on landing, programs, detail, mentors, mentees and enroll | ✅ | — |

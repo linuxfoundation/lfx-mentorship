@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,23 +16,38 @@ import (
 	"github.com/linuxfoundation/lfx-v2-mentorship-service/internal/domain/models"
 )
 
-func TestMenteeRepositoryIntegration_ProfileResolvesForApplicantsWithoutTheirStatus(t *testing.T) {
+// The profile page opens for exactly the mentees in the directory: an accepted or graduated
+// application, on a published program, in a term that is not deleted.
+func TestMenteeRepositoryIntegration_ProfileOnlyForAcceptedAndGraduatedMentees(t *testing.T) {
 	pool := integrationPool(t)
 	seed := newMentoredSeed(t, pool)
 	seed.program("prog", "Prog", "published")
 	seed.term("prog", "term", "open", daysFromNow(-10))
-	seed.program("unpublished", "Unpublished", "pending")
-	seed.term("unpublished", "unpublished-term", "open", daysFromNow(-10))
+	seed.term("prog", "deleted-term", "deleted", daysFromNow(-10))
+	seed.program("hidden", "Hidden", "hidden")
+	seed.term("hidden", "hidden-term", "open", daysFromNow(-10))
 
 	created := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
-	for _, status := range []string{"accepted", "pending", "declined", "withdrawn"} {
+	public := []string{"accepted", "graduated"}
+	private := []string{"never-applied", "mentor-applicant"}
+	for _, status := range append([]string{"pending", "declined", "withdrawn", "dropped_out", "removed", "admin_withdrawn"}, public...) {
 		seed.user(status)
 		seed.application(status+"-app", "term", status, "mentee", status, created)
+		if !slices.Contains(public, status) {
+			private = append(private, status)
+		}
 	}
-	seed.user("unpublished-applicant")
-	seed.application("unpublished-app", "unpublished-term", "unpublished-applicant", "mentee", "pending", created)
+	// Accepted or graduated, but only where the public site does not look.
+	for _, status := range public {
+		for _, term := range []string{"deleted-term", "hidden-term"} {
+			label := status + "/" + term
+			seed.user(label)
+			seed.application(label+"-app", term, label, "mentee", status, created)
+			private = append(private, label)
+		}
+	}
 	seed.user("mentor-applicant")
-	seed.application("mentor-app", "term", "mentor-applicant", "mentor", "pending", created)
+	seed.application("mentor-app", "term", "mentor-applicant", "mentor", "accepted", created)
 	seed.user("never-applied")
 
 	repo := NewMenteeRepository(pool)
@@ -41,42 +57,38 @@ func TestMenteeRepositoryIntegration_ProfileResolvesForApplicantsWithoutTheirSta
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(page.Data) != 1 || page.Data[0].UserID != seed.id("accepted") || page.Meta.Total != 1 {
-		t.Fatalf("directory = %d mentees (total %d); want only the accepted mentee", len(page.Data), page.Meta.Total)
+	listed := []string{}
+	for _, mentee := range page.Data {
+		listed = append(listed, mentee.UserID)
+		if mentee.Program == nil || mentee.Program.ProjectName == nil || *mentee.Program.ProjectName != "Prog Project" {
+			t.Errorf("card program = %+v; want the program's project name", mentee.Program)
+		}
 	}
-	if card := page.Data[0].Program; card == nil || card.ProjectName == nil || *card.ProjectName != "Prog Project" {
-		t.Errorf("card program = %+v; want the program's project name", card)
+	want := []string{seed.id("accepted"), seed.id("graduated")}
+	slices.Sort(listed)
+	slices.Sort(want)
+	if !slices.Equal(listed, want) || page.Meta.Total != len(want) {
+		t.Errorf("directory = %v (total %d); want the accepted and the graduated mentee %v", listed, page.Meta.Total, want)
 	}
 	summary, err := repo.Summary(ctx)
 	if err != nil {
 		t.Fatalf("Summary: %v", err)
 	}
-	if summary.MenteeCount != 1 || summary.ProgramCount != 1 {
-		t.Errorf("summary = %+v; want 1 mentee in 1 program", summary)
+	if summary.MenteeCount != 2 || summary.ProgramCount != 1 {
+		t.Errorf("summary = %+v; want 2 mentees in 1 program", summary)
 	}
 
-	accepted, err := repo.GetByUserID(ctx, seed.id("accepted"))
-	if err != nil {
-		t.Fatalf("GetByUserID(accepted): %v", err)
-	}
-	if accepted.Status != models.MenteeStatusAccepted || accepted.Program == nil || len(accepted.Programs) != 1 {
-		t.Errorf("accepted profile = status %q, program %+v, %d programs; want accepted on Prog", accepted.Status, accepted.Program, len(accepted.Programs))
-	}
-
-	for _, label := range []string{"pending", "declined", "withdrawn"} {
-		detail, err := repo.GetByUserID(ctx, seed.id(label))
+	for _, status := range public {
+		detail, err := repo.GetByUserID(ctx, seed.id(status))
 		if err != nil {
-			t.Fatalf("GetByUserID(%s): %v", label, err)
+			t.Fatalf("GetByUserID(%s): %v", status, err)
 		}
-		if detail.Status != "" || detail.Program != nil || len(detail.Programs) != 0 {
-			t.Errorf("%s profile = status %q, program %+v, %d programs; want no status or programs", label, detail.Status, detail.Program, len(detail.Programs))
-		}
-		if detail.Name == nil || *detail.Name != label || !detail.JoinedAt.Equal(created) {
-			t.Errorf("%s profile = name %v, joined_at %v; want its name and first application date %v", label, detail.Name, detail.JoinedAt, created)
+		if string(detail.Status) != status || detail.Program == nil || len(detail.Programs) != 1 || !detail.JoinedAt.Equal(created) {
+			t.Errorf("%s profile = status %q, program %+v, %d programs, joined_at %v; want it on Prog since %v",
+				status, detail.Status, detail.Program, len(detail.Programs), detail.JoinedAt, created)
 		}
 	}
-
-	for _, label := range []string{"unpublished-applicant", "mentor-applicant", "never-applied"} {
+	for _, label := range private {
 		if _, err := repo.GetByUserID(ctx, seed.id(label)); !errors.Is(err, domain.ErrMenteeNotFound) {
 			t.Errorf("GetByUserID(%s) err = %v; want ErrMenteeNotFound", label, err)
 		}

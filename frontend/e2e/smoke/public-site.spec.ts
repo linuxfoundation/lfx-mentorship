@@ -169,7 +169,11 @@ for (const directory of [
   test(`1.6 ${directory.section} profile page`, async ({ page, request }) => {
     const profile = await firstEntry(request, `/api/${directory.section}`);
     const path = `/api/${directory.section}/${profile.id}`;
-    expectNoEmailFields(await getJson(request, path), path);
+    const detail = await getJson<{ status?: string }>(request, path);
+    expectNoEmailFields(detail, path);
+    // Only accepted and graduated mentees are public. The public API never names an applicant, so
+    // the 404 they get is checked by the journey.
+    if (directory.section === 'mentees') expect(['active', 'graduated']).toContain(detail.status);
 
     await page.goto(`/${directory.section}/${profile.id}`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(profile.name);
