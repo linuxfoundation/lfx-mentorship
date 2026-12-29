@@ -101,7 +101,7 @@ The directory lists mentees who were accepted to a program or graduated from one
 
 ## Who can see my mentee profile?
 
-- **Program Admins and mentors of the programs you apply to**, and people who manage the program's project or foundation in LFX, can see your mentee profile, your email, your country of residence and the other programs you applied to.
+- **Program Admins and mentors of the programs you apply to**, and people who manage the program's project or foundation in LFX, can see your mentee profile, your email, your country of residence, and the other programs you applied to with the status of each application.
 - **Everyone**, once a program accepts you. You are then listed in the [mentee directory](../mentee-directory/), and your public page shows your name, picture, introduction, skills, profile links and the programs you were accepted to. It stays after you graduate.
 
 While your applications are pending, or if they are declined or withdrawn, you have no public page.
