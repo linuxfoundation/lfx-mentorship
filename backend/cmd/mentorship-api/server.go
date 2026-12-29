@@ -425,6 +425,7 @@ func NewServer(ctx context.Context, cfg *Config, logger *slog.Logger) (*Server, 
 			r.Get("/programs/{programID}/terms/{id}/applications/export", applicationH.ExportByTerm)
 			r.Get("/programs/{programID}/terms/{id}/past-mentees", applicationH.PastMenteesByTerm)
 			r.Put("/applications/{id}/evaluation", applicationH.UpdateEvaluation)
+			r.Get("/applications/{id}/mentee-details", applicationH.GetMenteeDetails)
 			r.Get("/applications/{id}/note", applicationH.GetNote)
 			r.Put("/applications/{id}/note", applicationH.UpdateNote)
 

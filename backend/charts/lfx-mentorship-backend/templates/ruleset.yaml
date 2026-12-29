@@ -893,6 +893,7 @@ spec:
         routes:
           - path: /mentorship/v1/applications/:id/note
           - path: /mentorship/v1/applications/:id/evaluation
+          - path: /mentorship/v1/applications/:id/mentee-details
       execute:
         - authenticator: oidc
         - authorizer: openfga_check
