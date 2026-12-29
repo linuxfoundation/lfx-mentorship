@@ -2143,6 +2143,7 @@ number, the rest of the address, or a reviewer note from another program.
 - `name`, `email` and `avatar_url` fall back between the account and the mentee profile as in the applicant list. A field the mentee left empty is omitted; `skills`, `improvement_skills` and `other_applications` are then `[]`.
 - `country` is the country of residence as stored: an ISO 3166-1 alpha-2 code, or free text on some profiles imported from legacy.
 - `improvement_skills` is **Areas to Improve** in the UI, and `note` is the reviewer note of this application.
+- `linkedin_url` and `github_url` are what the mentee typed: the API does not check them, so a client must accept only `http` and `https` before it links to them.
 - `prerequisites_done` is `true` when no prerequisite task is outstanding. It splits `pending` into **Applied** and **Tasks Completed**, by the same rule as the applicant list's `status` filter.
 - `has_public_page` is `true` when the mentee is in the Mentees directory: an `accepted` or `graduated` application on a published program, in a term that is not deleted.
 - `other_applications` lists the mentee's applications in other programs, in every status, newest first.

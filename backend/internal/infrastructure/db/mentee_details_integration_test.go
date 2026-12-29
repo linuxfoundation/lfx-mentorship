@@ -111,6 +111,28 @@ func TestApplicationRepositoryIntegration_GetMenteeDetails(t *testing.T) {
 		t.Errorf("details carry private data: %s", body)
 	}
 
+	// The other way round: a prerequisite open here, all of them done in the other program.
+	seed.exec(`UPDATE user_profiles SET introduction = ' ' WHERE user_id = $1 AND profile_type = 'mentee'`, seed.id("mentee"))
+	got, err = repo.GetMenteeDetails(ctx, seed.id("busy-app"))
+	if err != nil {
+		t.Fatalf("GetMenteeDetails(busy-app): %v", err)
+	}
+	if got.Application.Status != models.ApplicationStatusPending || got.Application.PrerequisitesDone {
+		t.Errorf("application = %+v; want it pending with a prerequisite open", got.Application)
+	}
+	if len(got.OtherApplications) != 2 {
+		t.Fatalf("other applications = %+v; want the two in other programs", got.OtherApplications)
+	}
+	if prog := got.OtherApplications[0]; prog.Program.Name != "Prog" || prog.Status != models.ApplicationStatusPending || !prog.PrerequisitesDone {
+		t.Errorf("newest other application = %+v; want Prog, pending with its prerequisites done", prog)
+	}
+	if got.Introduction != nil {
+		t.Errorf("introduction = %q; want a blank one left out", *got.Introduction)
+	}
+	if got.Note == nil || *got.Note != "SECRET-note" {
+		t.Errorf("note = %v; want the note of the application asked for", got.Note)
+	}
+
 	for _, id := range []string{seed.id("mentor-app"), seed.id("no-such-application")} {
 		if _, err := repo.GetMenteeDetails(ctx, id); !errors.Is(err, domain.ErrApplicationNotFound) {
 			t.Errorf("GetMenteeDetails(%s) err = %v; want ErrApplicationNotFound", id, err)

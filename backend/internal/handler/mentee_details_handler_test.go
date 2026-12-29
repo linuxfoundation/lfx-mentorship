@@ -7,6 +7,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +21,46 @@ func menteeDetailsRequest() *http.Request {
 	return requestWithChiParam(httptest.NewRequest(http.MethodGet, "/applications/app-1/mentee-details", nil), "id", "app-1")
 }
 
-// The body is compared whole on purpose: it carries personal data, so a new field must be a
-// deliberate change here and in docs/api.md.
-func TestApplicationHandler_GetMenteeDetails_FixedFieldList(t *testing.T) {
+// jsonFields lists the JSON path of every field of a struct type, in declaration order.
+func jsonFields(t reflect.Type, prefix string) []string {
+	var paths []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" {
+			name = f.Name
+		}
+		paths = append(paths, prefix+name)
+		ft := f.Type
+		for ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Slice {
+			ft = ft.Elem()
+		}
+		if ft.Kind() == reflect.Struct && ft != reflect.TypeFor[time.Time]() {
+			paths = append(paths, jsonFields(ft, prefix+name+".")...)
+		}
+	}
+	return paths
+}
+
+// The response carries personal data, so a new field must be a deliberate change here and in
+// docs/api.md. The type is checked, not a body: an optional field left empty is not in a body.
+func TestMenteeDetails_FixedFieldList(t *testing.T) {
+	want := []string{
+		"user_id", "name", "email", "avatar_url", "introduction", "country", "skills", "improvement_skills",
+		"additional_notes", "linkedin_url", "github_url", "has_public_page",
+		"application", "application.id", "application.status", "application.created_on", "application.prerequisites_done",
+		"application.program", "application.program.id", "application.program.name",
+		"application.term", "application.term.id", "application.term.name",
+		"note",
+		"other_applications", "other_applications.status", "other_applications.created_on", "other_applications.prerequisites_done",
+		"other_applications.program", "other_applications.program.id", "other_applications.program.name",
+	}
+	if got := jsonFields(reflect.TypeFor[models.MenteeDetails](), ""); !slices.Equal(got, want) {
+		t.Fatalf("fields = %v\nwant     %v", got, want)
+	}
+}
+
+func TestApplicationHandler_GetMenteeDetails_Body(t *testing.T) {
 	str := func(s string) *string { return &s }
 	on := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
 	var gotID, gotActor string

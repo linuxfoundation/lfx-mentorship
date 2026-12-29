@@ -35,7 +35,7 @@ func (r *ApplicationRepository) GetMenteeDetails(ctx context.Context, applicatio
 	d := models.MenteeDetails{OtherApplications: []models.MenteeDetailsOtherApplication{}}
 	err := r.pool.QueryRow(ctx, `
 		SELECT a.user_id, `+sqlUserDisplayName+`, `+applicantEmail+`, COALESCE(NULLIF(up.logo_url, ''), u.avatar_url),
-			up.introduction, NULLIF(TRIM(up.address->>'country'), ''),
+			NULLIF(TRIM(up.introduction), ''), NULLIF(TRIM(up.address->>'country'), ''),
 			`+sqlProfileSkillNames("skills")+`, `+sqlProfileSkillNames("improvementSkills")+`,
 			NULLIF(TRIM(up.skill_set->>'comments'), ''),
 			NULLIF(TRIM(up.profile_links->>'linkedinProfileLink'), ''),
@@ -63,6 +63,8 @@ func (r *ApplicationRepository) GetMenteeDetails(ctx context.Context, applicatio
 		return nil, fmt.Errorf("get mentee details: %w", err)
 	}
 
+	// Every status is listed on purpose, unlike the applicant list, which leaves declined and
+	// withdrawn applications out of its other programs.
 	rows, err := r.pool.Query(ctx, `
 		SELECT a.status, a.created_on, `+prerequisitesDone+`, p.id, p.name
 		FROM applications a
