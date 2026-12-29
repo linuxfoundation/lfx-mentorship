@@ -203,6 +203,31 @@ func (s *ApplicationService) GetByIDForActor(ctx context.Context, id, actorID st
 	return app, nil
 }
 
+// GetMenteeDetails returns what the reviewers of a mentee application read about the applicant. A
+// mentor application is reported as not found: the details are of a mentee profile.
+func (s *ApplicationService) GetMenteeDetails(ctx context.Context, id, actorID string) (*models.MenteeDetails, error) {
+	ctx, span := applicationSvcTracer.Start(ctx, "ApplicationService.GetMenteeDetails")
+	defer span.End()
+	span.SetAttributes(attribute.String("application.id", id))
+
+	app, err := s.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if app.Role != models.ApplicationRoleMentee {
+		return nil, domain.ErrApplicationNotFound
+	}
+	if err := s.requireReviewer(ctx, app, actorID); err != nil {
+		return nil, err
+	}
+	details, err := s.repo.GetMenteeDetails(ctx, id)
+	if err != nil {
+		span.RecordError(err)
+		return nil, fmt.Errorf("get mentee details: %w", err)
+	}
+	return details, nil
+}
+
 // ListByProgramTerm returns paginated applications for a program term.
 func (s *ApplicationService) ListByProgramTerm(ctx context.Context, programTermID string, filter models.ApplicationFilter) ([]*models.Application, *models.PaginationMeta, error) {
 	ctx, span := applicationSvcTracer.Start(ctx, "ApplicationService.ListByProgramTerm")

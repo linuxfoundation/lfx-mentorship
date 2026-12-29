@@ -31,6 +31,7 @@ type applicationService interface {
 	BulkDeclineByTerm(ctx context.Context, termID, actorID string) (int, error)
 	ListPastMenteesByTerm(ctx context.Context, termID string) ([]*models.Application, error)
 	SendCompletionLetter(ctx context.Context, id, actorID string) error
+	GetMenteeDetails(ctx context.Context, id, actorID string) (*models.MenteeDetails, error)
 	ListContacts(ctx context.Context, id, actorID string) (*models.ApplicationContacts, error)
 	SendContactMessage(ctx context.Context, id, actorID string, input models.ApplicationContactInput) error
 }
@@ -215,6 +216,22 @@ func (h *ApplicationHandler) UpdateEvaluation(w http.ResponseWriter, r *http.Req
 		return
 	}
 	JSON(w, http.StatusOK, map[string]any{"evaluation": app.Evaluation})
+}
+
+// GetMenteeDetails handles GET /v1/applications/{id}/mentee-details: what Program Admins and mentors
+// of the application's program read about the applicant.
+func (h *ApplicationHandler) GetMenteeDetails(w http.ResponseWriter, r *http.Request) {
+	principal := auth.PrincipalFromContext(r.Context())
+	if principal == nil {
+		Error(w, domain.ErrUnauthorized)
+		return
+	}
+	details, err := h.svc.GetMenteeDetails(r.Context(), chi.URLParam(r, "id"), principal.UserID)
+	if err != nil {
+		Error(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, details)
 }
 
 // GetNote handles GET /v1/applications/{id}/note.

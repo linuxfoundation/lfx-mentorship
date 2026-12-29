@@ -34,31 +34,36 @@ func NewMenteeRepository(pool *pgxpool.Pool) *MenteeRepository {
 	return &MenteeRepository{pool: pool}
 }
 
+// publicMenteeApplications selects the applications that make a mentee public: accepted or
+// graduated, on a published program, in a term that is not deleted.
+const publicMenteeApplications = `
+	SELECT
+		a.user_id,
+		a.status AS application_status,
+		a.created_on,
+		pt.id AS term_id,
+		pt.name AS term_name,
+		pt.start_date_time,
+		pt.end_date_time,
+		p.id AS program_id,
+		p.name AS program_name,
+		p.slug AS program_slug,
+		p.description AS program_description,
+		p.logo_url AS program_logo_url,
+		p.lf_project_name AS program_project_name
+	FROM applications a
+	JOIN program_terms pt ON pt.id = a.program_term_id
+	JOIN programs p ON p.id = pt.program_id
+	WHERE a.role = 'mentee'
+	  AND a.status IN ('accepted', 'graduated')
+	  AND pt.status <> 'deleted'
+	  AND p.status = 'published'`
+
 // menteeFeaturedCTE picks each mentee's featured accepted or graduated
 // application: the one their card, status, and program are shown from.
 const menteeFeaturedCTE = `
 	eligible AS (
-		SELECT
-			a.user_id,
-			a.status AS application_status,
-			a.created_on,
-			pt.id AS term_id,
-			pt.name AS term_name,
-			pt.start_date_time,
-			pt.end_date_time,
-			p.id AS program_id,
-			p.name AS program_name,
-			p.slug AS program_slug,
-			p.description AS program_description,
-			p.logo_url AS program_logo_url,
-			p.lf_project_name AS program_project_name
-		FROM applications a
-		JOIN program_terms pt ON pt.id = a.program_term_id
-		JOIN programs p ON p.id = pt.program_id
-		WHERE a.role = 'mentee'
-		  AND a.status IN ('accepted', 'graduated')
-		  AND pt.status <> 'deleted'
-		  AND p.status = 'published'
+		` + publicMenteeApplications + `
 	),
 	featured AS (
 		SELECT DISTINCT ON (e.user_id)

@@ -32,6 +32,7 @@ type stubAppRepo struct {
 	update            func(context.Context, string, models.ApplicationUpdateInput) (*models.Application, error)
 	markTasksSubmit   func(context.Context, string) (bool, error)
 	delete            func(context.Context, string) error
+	menteeDetails     func(context.Context, string) (*models.MenteeDetails, error)
 	countBlocking     func(context.Context, string) (int, error)
 	countAccepted     func(context.Context, string) (int, error)
 	findByTermAndUser func(context.Context, string, string, models.ApplicationRole) (*models.Application, error)
@@ -107,6 +108,12 @@ func (m *stubAppRepo) Delete(ctx context.Context, id string) error {
 		return m.delete(ctx, id)
 	}
 	return nil
+}
+func (m *stubAppRepo) GetMenteeDetails(ctx context.Context, id string) (*models.MenteeDetails, error) {
+	if m.menteeDetails != nil {
+		return m.menteeDetails(ctx, id)
+	}
+	return &models.MenteeDetails{}, nil
 }
 func (m *stubAppRepo) CountBlockingAppsForProgram(ctx context.Context, id string) (int, error) {
 	if m.countBlocking != nil {

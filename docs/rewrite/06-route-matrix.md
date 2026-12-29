@@ -131,6 +131,7 @@ Terms are not an FGA type and the current paths expose no program UID, so all of
 | `POST /v1/applications/{uid}/reapply` | required | `mentorship_application:{uid}` | `mentee` | New route |
 | `PUT /v1/applications/{uid}/evaluation` | required | `mentorship_application:{uid}` | `reviewer` | New route. Mentors and admins, **not** the applicant |
 | `GET`/`PUT /v1/applications/{uid}/note` | required | `mentorship_application:{uid}` | `reviewer` | New route. Its own route precisely because `auditor` (which the applicant holds) may fetch the application |
+| `GET /v1/applications/{uid}/mentee-details` | required | `mentorship_application:{uid}` | `reviewer` | New route ([#557](https://github.com/linuxfoundation/lfx-mentorship/issues/557)). What reviewers read about the applicant, on its own route for the same reason as the note. The service returns a fixed field list: no demographics, income, phone or street address, and no note from another program |
 | `DELETE /v1/applications/{uid}` | required | `mentorship_application:{uid}` | `manager` | Emit `delete_access` for the application **and** its tasks |
 
 ## Task routes

@@ -19,6 +19,7 @@ The gateway-authorized API uses canonical resource paths:
 - Self-service user and profile mutations use `/me` and `/me/profiles`.
 - User application reads use `/me/applications`; a graduate emails their completion letter again with `/me/applications/{id}/completion-letter`.
 - An accepted or graduated mentee lists who they may message with `GET /applications/{id}/contacts` and messages them with `POST /applications/{id}/contacts/message`.
+- The reviewers of an application read about its applicant with `GET /applications/{id}/mentee-details`.
 - Mentor self-service program requests use `/me/program-memberships`.
 - Program admins list their programs with `/me/programs`.
 - Project admins list a project's programs with `/projects/{project_uid}/programs`, and a foundation's with `include_subprojects=true`.
@@ -2088,6 +2089,72 @@ This endpoint is authenticated and actor-scoped:
 
 **Response** `200` → `<Application>`  
 **Errors** `401`, `403`, `404`
+
+---
+
+#### `GET /v1/applications/{id}/mentee-details` 🔒
+
+What the Program Admins and mentors of a program read about a mentee who applied
+to it. It opens for a mentee application in any status, on a program in any
+status.
+
+Heimdall checks `reviewer` on `mentorship_application:{id}`, as for the reviewer
+note: Program Admins, the program's approved mentors, and writers of its LF
+project or parent foundation. The applicant does not hold it.
+
+**Response** `200`
+```json
+{
+  "user_id": "uuid",
+  "name": "Amara Okafor",
+  "email": "amara@example.com",
+  "avatar_url": "https://...",
+  "introduction": "...",
+  "country": "KE",
+  "skills": ["Flask", "Python"],
+  "improvement_skills": ["Testing"],
+  "additional_notes": "...",
+  "linkedin_url": "https://linkedin.com/in/amara",
+  "github_url": "https://github.com/amara",
+  "has_public_page": false,
+  "application": {
+    "id": "uuid",
+    "status": "pending",
+    "created_on": "2026-11-14T09:00:00Z",
+    "prerequisites_done": true,
+    "program": { "id": "uuid", "name": "WIEOS" },
+    "term": { "id": "uuid", "name": "2027 Spring" }
+  },
+  "note": "...",
+  "other_applications": [
+    {
+      "status": "declined",
+      "created_on": "2026-02-18T09:00:00Z",
+      "prerequisites_done": false,
+      "program": { "id": "uuid", "name": "Meshery" }
+    }
+  ]
+}
+```
+
+The field list is fixed. The response never carries demographics, income, a phone
+number, the rest of the address, or a reviewer note from another program.
+
+- `name`, `email` and `avatar_url` fall back between the account and the mentee profile as in the applicant list. A field the mentee left empty is omitted; `skills`, `improvement_skills` and `other_applications` are then `[]`.
+- `country` is the country of residence as stored: an ISO 3166-1 alpha-2 code, or free text on some profiles imported from legacy.
+- `improvement_skills` is **Areas to Improve** in the UI, and `note` is the reviewer note of this application.
+- `linkedin_url` and `github_url` are what the mentee typed: the API does not check them, so a client must accept only `http` and `https` before it links to them.
+- `prerequisites_done` is `true` when no prerequisite task is outstanding. It splits `pending` into **Applied** and **Tasks Completed**, by the same rule as the applicant list's `status` filter.
+- `has_public_page` is `true` when the mentee is in the Mentees directory: an `accepted` or `graduated` application on a published program, in a term that is not deleted.
+- `other_applications` lists the mentee's applications in other programs, in every status, newest first.
+
+**Errors**
+
+| Status | When |
+|---|---|
+| `401` | No signed-in user |
+| `403` | The caller is not a reviewer of the application |
+| `404` | No application with this ID, or it is a mentor application |
 
 ---
 

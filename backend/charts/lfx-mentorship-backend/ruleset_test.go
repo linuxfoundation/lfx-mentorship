@@ -296,26 +296,27 @@ func TestPrerequisiteReminderSendRate(t *testing.T) {
 }
 
 func TestReviewerFieldsRequireReviewerRelation(t *testing.T) {
-	contents, err := os.ReadFile("templates/ruleset.yaml")
-	if err != nil {
-		t.Fatalf("read RuleSet: %v", err)
-	}
-	ruleset := string(contents)
-	start := strings.Index(ruleset, "id: rule:lfx:lfx-mentorship-backend:application-reviewer-fields")
-	if start < 0 {
-		t.Fatal("RuleSet is missing application reviewer-fields rule")
-	}
-	block := ruleset[start:]
+	block := ruleBlock(t, "application-reviewer-fields")
 	for _, route := range []string{
 		"/mentorship/v1/applications/:id/note",
 		"/mentorship/v1/applications/:id/evaluation",
+		"/mentorship/v1/applications/:id/mentee-details",
 	} {
-		if !strings.Contains(block, route) {
+		if !strings.Contains(block, "- path: "+route+"\n") {
 			t.Errorf("reviewer-fields rule is missing %q", route)
 		}
 	}
-	if !strings.Contains(block, "relation: reviewer") {
-		t.Fatal("reviewer-fields rule does not require reviewer relation")
+	// The applicant holds auditor on their application, so these routes must check reviewer.
+	expected := `      execute:
+        - authenticator: oidc
+        - authorizer: openfga_check
+          config:
+            values:
+              object: 'mentorship_application:{{ "{{- .Request.URL.Captures.id -}}" }}'
+              relation: reviewer
+        - finalizer: create_jwt`
+	if !strings.Contains(block, expected) {
+		t.Fatalf("reviewer-fields rule lacks oidc -> openfga reviewer -> create_jwt sequence:\n%s", block)
 	}
 }
 
