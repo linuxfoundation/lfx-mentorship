@@ -8,6 +8,7 @@ export enum AppRoute {
   Mentees = '/mentees',
   Mentors = '/mentors',
   Docs = '/docs',
+  StipendAmounts = '/docs/stipends/stipend-amounts',
 }
 
 export function programPath(id: string): string {

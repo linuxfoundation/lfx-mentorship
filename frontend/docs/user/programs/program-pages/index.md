@@ -22,11 +22,11 @@ No sign-in is required to read a program page.
 2. Read the header. It carries the project logo and name, the program's status badge, and the skills the program lists.
 3. Check the sidebar for the facts that decide whether you can take part:
 
-   | Field                  | What it tells you                                                                                                                |
-   | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-   | **Term**               | Which term this page is for                                                                                                      |
-   | **Applications close** | The last day to apply, until the end of that day wherever you are                                                                |
-   | **Stipend**            | That the amount is determined by mentee location. It shows only for a program that pays a stipend, while it accepts applications |
+   | Field                  | What it tells you                                                                                                                                                                                              |
+   | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Term**               | Which term this page is for                                                                                                                                                                                    |
+   | **Applications close** | The last day to apply, until the end of that day wherever you are                                                                                                                                              |
+   | **Stipend**            | That the amount is determined by mentee location, with a link to [Stipend Amounts by Country](../../stipends/stipend-amounts/). It shows only for a program that pays a stipend, while it accepts applications |
 
 4. Open **Overview** for the program description and what the project expects from a mentee.
 5. Open **Terms** for the dates of this and any earlier terms. Applications are always made to a term, so check which one is open before you apply.
