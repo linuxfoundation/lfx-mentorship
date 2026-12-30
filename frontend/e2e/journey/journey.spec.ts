@@ -246,7 +246,7 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
   });
 
   let menteeTwoPublicPage = '';
-  await test.step('1.6 MENTEE_2 has a public page while accepted', async () => {
+  await test.step('1.12 MENTEE_2 has a public page while accepted', async () => {
     await expect(async () => {
       const response = await adminB.request.get(
         `${env.publicUrl}/api/programs/${programB}/mentees`,
@@ -270,7 +270,7 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
     ]);
   });
 
-  await test.step('1.6 MENTEE_2, declined by A and dropped out of B, has no public page', async () => {
+  await test.step('1.12 MENTEE_2, declined by A and dropped out of B, has no public page', async () => {
     await expect(async () => {
       expect((await adminB.request.get(menteeTwoPublicPage)).status()).toBe(404);
     }).toPass({ timeout: 180_000 });

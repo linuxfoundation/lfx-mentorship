@@ -58,7 +58,7 @@ If you were accepted but did not finish the term, a Program Admin ends your ment
 
 "In another term" means any other program, or a later term of the same program: you cannot apply again to the term your mentorship ended in.
 
-You see the status on your own application in your mentee overview. It is not shown publicly: you are no longer listed on the program's page or in the mentee directory, and you no longer have a public mentee page. You are emailed when you are marked **Withdrawn by admin** or **Declined**, but not when you are marked **Dropped out** or **Removed**; the Program Admin contacts you directly.
+You see the status on your own application in your mentee overview. It is not shown publicly: you are no longer listed on the program's page. You also leave the mentee directory and no longer have a public mentee page, unless another of your applications is accepted or graduated. You are emailed when you are marked **Withdrawn by admin** or **Declined**, but not when you are marked **Dropped out** or **Removed**; the Program Admin contacts you directly.
 
 If you were marked **Dropped out**, **Removed** or **Withdrawn by admin** by mistake, ask a Program Admin of the program to undo it. That puts you back to **Accepted** on the term, without an email. As with an undone graduation, it can't be undone if you have since been accepted onto another program, or once the term has closed.
 
