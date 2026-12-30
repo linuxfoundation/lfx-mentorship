@@ -123,7 +123,7 @@ Before creating a PR, review the entire diff and verify the points below. When u
 - Preflight: the commands below, for each side the branch changes. They mirror `.github/workflows/ci-backend.yml` and `ci-frontend.yml`; update both together.
   - `backend/`: `make license-check`, `make lint`, `make test`, `make build`, then the database suites, which CI runs on every backend change:
     - `make test-integration` and `make test-e2e`, with `TEST_DATABASE_DSN` set. Both apply the migrations themselves.
-    - `python -m pytest -q` from `backend/db/scripts/`, with `MIGRATION_TEST_PG_DSN` set. Apply the migrations to that database first (`DATABASE_DSN=<same DSN> go run ./cmd/migrate` from `backend/`). Without the DSN the database tests are skipped, not passed.
+    - Then `python -m pytest -q` from `backend/db/scripts/`, with `MIGRATION_TEST_PG_DSN` set to the same database, which now has the migrations. Use a virtualenv with the `pytest`, `boto3` and `psycopg2-binary` versions pinned in `ci-backend.yml`. Without the DSN the database tests are skipped, not passed.
   - `frontend/`: `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`.
   - Every branch: `git log --format='%h %G? %(trailers:key=Signed-off-by)' origin/main..HEAD` shows a good signature (`G`) and a sign-off on every commit.
 
