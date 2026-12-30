@@ -2,7 +2,7 @@
 title: Become a Mentee
 description: How to create your LFX Mentorship mentee profile before applying to a program.
 tags: [mentees, profile, register, lf-id, skills]
-last_updated: 2026-10-26
+last_updated: 2026-12-30
 display_order: 1
 intercom_collection: LFX Mentorship
 ---
@@ -24,10 +24,10 @@ Your mentee profile is what program mentors read first. It has to exist before y
 
 ## After completing
 
-Your profile is live and you can apply to programs. If you already had a profile, opening the same link takes you straight to your mentee overview instead of the form.
+Your profile is saved and you can apply to programs. It is not public: you get a public page in the mentee directory only once a program accepts you. See [Who can see my mentee profile?](../faq/) in the FAQ. If you already had a profile, opening the same link takes you straight to your mentee overview instead of the form.
 
 ## Related
 
 - [Apply to a Program](../apply-to-a-program/) — the next step
-- [Mentee Directory](../mentee-directory/) — where your profile appears once you join a program
+- [Mentee Directory](../mentee-directory/) — where your profile appears once a program accepts you
 - [Browsing Programs](../../programs/browsing-programs/)
