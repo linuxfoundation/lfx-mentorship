@@ -9,12 +9,13 @@ import (
 )
 
 // ProfileLinkURL returns the web address of a LinkedIn or GitHub profile link, or "" when value is
-// not one: only an http or https address with a host is safe to link to. An address typed without a
+// not one: only an http or https address with a host is safe to link to. An address with a user name
+// is refused, since https://github.com@example.org opens example.org. An address typed without a
 // scheme, such as github.com/alice, gets https.
 func ProfileLinkURL(value string) string {
 	value = strings.TrimSpace(value)
 	parsed, err := url.Parse(value)
-	if err != nil {
+	if err != nil || parsed.User != nil {
 		return ""
 	}
 	if parsed.Scheme == "http" || parsed.Scheme == "https" {

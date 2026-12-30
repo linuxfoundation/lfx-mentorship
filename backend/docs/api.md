@@ -437,7 +437,7 @@ User profiles represent a participant's mentorship identity. `profile_type = men
 
 The `address`, `demographics`, `socioeconomics`, `skill_set`, and `profile_links` fields are free-form JSON objects stored as JSONB. `skill_set` must be an object or `null`, and `skill_set.skills` and `skill_set.improvementSkills` must each be absent, `null`, or an array of non-empty strings; any other shape is rejected with `400`.
 
-`profile_links.linkedinProfileLink` and `profile_links.githubProfileLink` must each be absent, blank, or a web address: `http` or `https` with a host, or an address typed without a scheme, such as `github.com/alice`. Anything else is rejected with a `400` that names the field, except a value the profile already holds, so a client can send the stored links back. Profile routes return the links as stored; the public mentee and mentor pages and Mentee details return them as `linkedin_url` and `github_url`, with `https://` added to an address without a scheme, and leave out a stored link that is not a web address.
+`profile_links.linkedinProfileLink` and `profile_links.githubProfileLink` must each be absent, blank, or a web address: `http` or `https` with a host and no user name, or an address typed without a scheme, such as `github.com/alice`. Anything else is rejected with a `400` that names the field, except a value the profile already holds, so a client can send the stored links back. Profile routes return the links as stored; the public mentee and mentor pages and Mentee details return them as `linkedin_url` and `github_url`, with `https://` added to an address without a scheme, and leave out a stored link that is not a web address.
 
 ### Endpoints
 

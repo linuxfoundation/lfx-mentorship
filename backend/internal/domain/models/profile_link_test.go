@@ -28,6 +28,7 @@ func TestProfileLinkURL(t *testing.T) {
 		"https:///alice":                "",
 		"https://:443/alice":            "",
 		"https:github.com/alice":        "",
+		"https://github.com@evil.org/a": "",
 		"https://github.com\\@evil.org": "",
 		"//github.com/alice":            "",
 		"/in/alice":                     "",
