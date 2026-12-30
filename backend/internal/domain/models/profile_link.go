@@ -5,36 +5,48 @@ package models
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 )
 
 // ProfileLinkURL returns the web address of a LinkedIn or GitHub profile link, or "" when value is
-// not one: only an http or https address with a host is safe to link to. An address with a user name
-// is refused, since https://github.com@example.org opens example.org. An address typed without a
-// scheme, such as github.com/alice, gets https.
+// not one: only an http or https address that a browser can open is safe to link to. An address with
+// a user name is refused, since https://github.com@example.org opens example.org. An address typed
+// without a scheme, such as github.com/alice, gets https.
 func ProfileLinkURL(value string) string {
 	value = strings.TrimSpace(value)
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.User != nil {
-		return ""
-	}
-	if parsed.Scheme == "http" || parsed.Scheme == "https" {
-		if parsed.Hostname() == "" {
+	// A dot before the first colon means a host, as in github.com:443/alice, not a scheme.
+	scheme, _, hasColon := strings.Cut(value, ":")
+	if hasColon && !strings.Contains(scheme, ".") {
+		parsed, err := url.Parse(value)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || !hasWebHost(parsed) {
 			return ""
 		}
 		return value
 	}
-	if parsed.Scheme != "" || parsed.Host != "" {
+	value = "https://" + value
+	parsed, err := url.Parse(value)
+	if err != nil || !hasWebHost(parsed) {
 		return ""
 	}
-	// A bare word, a path or an email address is not a web address without its scheme.
-	withScheme, err := url.Parse("https://" + value)
-	if err != nil || withScheme.User != nil {
-		return ""
-	}
-	host := withScheme.Hostname()
+	// Without its scheme, a bare word is not a web address.
+	host := parsed.Hostname()
 	if !strings.Contains(host, ".") || strings.Trim(host, ".") != host {
 		return ""
 	}
-	return "https://" + value
+	return value
+}
+
+// hasWebHost reports whether address has a host that a browser accepts, and no user name. url.Parse
+// lets through some host characters and port numbers that browsers refuse.
+func hasWebHost(address *url.URL) bool {
+	host := address.Hostname()
+	if address.User != nil || host == "" || strings.ContainsAny(host, "%<>[]") {
+		return false
+	}
+	if port := address.Port(); port != "" {
+		_, err := strconv.ParseUint(port, 10, 16)
+		return err == nil
+	}
+	return true
 }
