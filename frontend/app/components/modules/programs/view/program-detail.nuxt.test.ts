@@ -285,6 +285,9 @@ describe('ProgramDetailHeader', () => {
     const paid = await stipend({ isPaid: true });
     expect(paid.exists()).toBe(true);
     expect(paid.text()).toContain('Amount determined by mentee location');
+    const link = paid.find('a');
+    expect(link.text()).toBe('mentee location');
+    expect(link.attributes('href')).toBe('/docs/stipends/stipend-amounts');
     expect((await stipend({ isPaid: false })).exists()).toBe(false);
     expect((await stipend({ isPaid: true, activeTerms: [] })).exists()).toBe(false);
   });
