@@ -38,8 +38,7 @@ func (r *ApplicationRepository) GetMenteeDetails(ctx context.Context, applicatio
 			NULLIF(TRIM(up.introduction), ''), NULLIF(TRIM(up.address->>'country'), ''),
 			`+sqlProfileSkillNames("skills")+`, `+sqlProfileSkillNames("improvementSkills")+`,
 			NULLIF(TRIM(up.skill_set->>'comments'), ''),
-			NULLIF(TRIM(up.profile_links->>'linkedinProfileLink'), ''),
-			NULLIF(TRIM(up.profile_links->>'githubProfileLink'), ''),
+			up.profile_links->>'linkedinProfileLink', up.profile_links->>'githubProfileLink',
 			EXISTS (SELECT 1 FROM (`+publicMenteeApplications+`) public WHERE public.user_id = a.user_id),
 			a.id, a.status, a.created_on, `+prerequisitesDone+`, p.id, p.name, pt.id, pt.name, a.reviewer_note
 		FROM applications a
@@ -62,6 +61,7 @@ func (r *ApplicationRepository) GetMenteeDetails(ctx context.Context, applicatio
 		span.RecordError(err)
 		return nil, fmt.Errorf("get mentee details: %w", err)
 	}
+	d.LinkedInURL, d.GithubURL = webProfileLink(d.LinkedInURL), webProfileLink(d.GithubURL)
 
 	// Every status is listed on purpose, unlike the applicant list, which leaves declined and
 	// withdrawn applications out of its other programs.

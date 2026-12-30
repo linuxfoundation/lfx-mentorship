@@ -92,6 +92,19 @@ func TestE2EUserProfiles(t *testing.T) {
 		}
 	})
 
+	t.Run("links must be web addresses", func(t *testing.T) {
+		body := menteeProfileBody("ada")
+		body["profile_links"] = map[string]any{"linkedinProfileLink": "javascript:alert(1)"}
+		ada.call(t, http.MethodPut, "/me/profiles/mentee", body).expect(http.StatusBadRequest)
+		ada.call(t, http.MethodPatch, "/me/profiles/mentee", map[string]any{"profile_links": body["profile_links"]}).expect(http.StatusBadRequest)
+
+		// A link stored before the rule does not block a save that sends it back.
+		dbExec(t, `UPDATE user_profiles SET profile_links = '{"linkedinProfileLink":"see my CV"}' WHERE id = $1`, created.ID)
+		body["profile_links"] = map[string]any{"linkedinProfileLink": "see my CV", "githubProfileLink": "github.com/ada"}
+		ada.call(t, http.MethodPut, "/me/profiles/mentee", body).expect(http.StatusOK)
+		ada.call(t, http.MethodPatch, "/me/profiles/mentee", map[string]any{"profile_links": body["profile_links"]}).expect(http.StatusOK)
+	})
+
 	t.Run("POST refuses a second mentee profile", func(t *testing.T) {
 		body := menteeProfileBody("ada")
 		body["profile_type"] = "mentee"

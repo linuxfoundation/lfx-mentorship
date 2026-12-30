@@ -222,8 +222,8 @@ func (r *MentorRepository) GetByUserID(ctx context.Context, userID string) (*mod
 	var githubURL, linkedInURL *string
 	if err := r.pool.QueryRow(ctx, `
 		SELECT
-			NULLIF(TRIM(profile_links->>'githubProfileLink'), ''),
-			NULLIF(TRIM(profile_links->>'linkedinProfileLink'), '')
+			profile_links->>'githubProfileLink',
+			profile_links->>'linkedinProfileLink'
 		FROM user_profiles
 		WHERE user_id = $1
 		  AND profile_type = 'mentor'
@@ -247,8 +247,8 @@ func (r *MentorRepository) GetByUserID(ctx context.Context, userID string) (*mod
 
 	return &models.MentorDetail{
 		MentorItem:       *item,
-		GithubURL:        githubURL,
-		LinkedInURL:      linkedInURL,
+		GithubURL:        webProfileLink(githubURL),
+		LinkedInURL:      webProfileLink(linkedInURL),
 		Programs:         programs,
 		CurrentMentees:   current,
 		GraduatedMentees: graduated,
