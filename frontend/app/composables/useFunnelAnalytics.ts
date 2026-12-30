@@ -73,6 +73,8 @@ function tryTrack(
   onceKey: string | undefined,
   attempt: number,
 ): void {
+  // A retry can outlive the window, for example when a test environment is torn down.
+  if (!analyticsWindow()) return;
   if (!hasConsentManager() && attempt < CMP_RETRY_LIMIT) {
     window.setTimeout(() => tryTrack(event, properties, onceKey, attempt + 1), CMP_RETRY_MS);
     return;

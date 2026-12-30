@@ -73,6 +73,14 @@ describe('trackFunnelEvent', () => {
     expect(win.dataLayer).toEqual([{ event: 'apply_started' }]);
   });
 
+  it('stops waiting when the window is gone', async () => {
+    const { trackFunnelEvent, FunnelEvent } = await load();
+    trackFunnelEvent(FunnelEvent.ApplyStarted);
+    vi.stubGlobal('window', undefined);
+    expect(() => vi.advanceTimersByTime(200)).not.toThrow();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([
     ['development', 1],
     ['production', 0],
