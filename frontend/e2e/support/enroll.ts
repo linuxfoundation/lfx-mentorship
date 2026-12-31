@@ -146,6 +146,13 @@ async function addTerm(page: Page, term: EnrollTerm): Promise<void> {
   ).toBeVisible();
 }
 
+/** Answers "This program pays a stipend", which starts unanswered and blocks Next until it is. */
+async function answerIsPaid(page: Page, answer: 'Yes' | 'No'): Promise<void> {
+  const question = page.getByTestId('mentorship-enroll-is-paid');
+  await question.getByText(answer, { exact: true }).click();
+  await expect(question.getByRole('radio', { name: answer })).toBeChecked();
+}
+
 /** Every standard prerequisite required, and the terms accepted. */
 async function fillPrerequisitesStep(page: Page): Promise<void> {
   for (const prerequisite of STANDARD_PREREQUISITES) {
@@ -180,6 +187,8 @@ export async function enrollProgram(page: Page, name: string, term: EnrollTerm):
   await expect(page.getByTestId('mentorship-enroll-details')).toBeVisible();
   await fillDetailsStep(page, name);
   await goNext(page, 'setup');
+  // Before the skill: its suggestions stay open over this question.
+  await answerIsPaid(page, 'No');
   await addSkill(page, SKILL, 'mentorship-enroll');
   await addTerm(page, term);
   await goNext(page, 'prerequisites');
