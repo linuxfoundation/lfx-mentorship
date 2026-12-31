@@ -49,6 +49,19 @@ func scanUserProfile(row pgx.Row) (*models.UserProfile, error) {
 	return &p, nil
 }
 
+// webProfileLink returns a stored profile link as a web address, or nil when it is not one. The API
+// checks links on save, but imported and older profiles can hold any text.
+func webProfileLink(stored *string) *string {
+	if stored == nil {
+		return nil
+	}
+	link := models.ProfileLinkURL(*stored)
+	if link == "" {
+		return nil
+	}
+	return &link
+}
+
 // GetByID returns the user profile with the given UUID or ErrUserProfileNotFound.
 func (r *UserProfileRepository) GetByID(ctx context.Context, id string) (*models.UserProfile, error) {
 	ctx, span := userProfileTracer.Start(ctx, "db.user_profiles.GetByID")

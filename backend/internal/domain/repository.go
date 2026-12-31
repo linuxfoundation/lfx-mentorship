@@ -194,6 +194,8 @@ type ApplicationRepository interface {
 	// and reports whether this call flipped it, so concurrent callers agree on exactly one first flip.
 	MarkTasksSubmitted(ctx context.Context, id string) (bool, error)
 	Delete(ctx context.Context, id string) error
+	// GetMenteeDetails returns what reviewers read about the applicant of a mentee application.
+	GetMenteeDetails(ctx context.Context, applicationID string) (*models.MenteeDetails, error)
 
 	// CountBlockingAppsForProgram returns mentee applications in a non-terminal state across all terms of a program.
 	CountBlockingAppsForProgram(ctx context.Context, programID string) (int, error)

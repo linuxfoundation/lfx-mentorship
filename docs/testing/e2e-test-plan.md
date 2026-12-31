@@ -93,6 +93,7 @@ The test accounts use external inboxes, so the run did not check emails.
 | 1.9 | Mobile, 390 px wide | No horizontal scroll on landing, programs, detail, mentors, mentees and enroll | ✅ | — |
 | 1.10 | Hidden program | 404 by slug and by UUID; visible again after unhide | ✅ | — |
 | 1.11 | Pending program | Not public | ⚠️ 404 by slug, but readable by UUID ([F3](#findings), known) | — |
+| 1.12 | Mentee without an accepted or graduated application | Profile page gives 404, for an applicant who was never accepted and after a mentorship ends without graduating | — | — |
 
 ## 2. Enrollment and approval
 

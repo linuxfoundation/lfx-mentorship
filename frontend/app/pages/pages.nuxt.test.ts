@@ -123,6 +123,12 @@ registerEndpoint('/api/programs/p1/sponsors', () => ({
 registerEndpoint('/api/mentees', () => mentees);
 registerEndpoint('/api/mentees/summary', () => ({ menteeCount: 1, programCount: 1 }));
 registerEndpoint('/api/mentees/u1', () => menteeDetail);
+registerEndpoint('/api/mentees/u2', () => ({
+  ...menteeDetail,
+  id: 'u2',
+  githubUrl: undefined,
+  linkedinUrl: undefined,
+}));
 registerEndpoint('/api/mentors', (event) =>
   getQuery(event).search === 'nobody' ? { data: [], total: 0 } : mentors,
 );
@@ -164,6 +170,15 @@ describe('public pages', () => {
     const detail = await render('/mentees/u1');
     await vi.waitFor(() => expect(detail.text()).toContain('Analytical engines enthusiast'));
     expect(detail.text()).toContain('Cloud Native Mentorship');
+    expect(detail.text()).toContain('Github Profile');
+    expect(detail.text()).toContain('LinkedIn Profile');
+  });
+
+  it('shows no link button on a mentee profile without links', async () => {
+    const detail = await render('/mentees/u2');
+    await vi.waitFor(() => expect(detail.text()).toContain('Analytical engines enthusiast'));
+    expect(detail.text()).not.toContain('Github Profile');
+    expect(detail.text()).not.toContain('LinkedIn Profile');
   });
 
   it('renders the mentor directory and a mentor profile', async () => {
@@ -172,5 +187,8 @@ describe('public pages', () => {
     const detail = await render('/mentors/m1');
     await vi.waitFor(() => expect(detail.text()).toContain('Compiler person'));
     expect(detail.text()).toContain('Alan Turing');
+    // This mentor has a GitHub link and no LinkedIn link.
+    expect(detail.text()).toContain('Github Profile');
+    expect(detail.text()).not.toContain('LinkedIn Profile');
   });
 });

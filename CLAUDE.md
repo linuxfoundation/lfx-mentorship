@@ -91,7 +91,7 @@ Status, role, and category fields are **named string types with constants and an
 
 ## PR Self-Review Checklist
 
-Before creating or updating a PR, review the entire diff and verify:
+Before creating a PR, review the entire diff and verify the points below. When updating one, check only your new changes against them; this self-check is not a local review round (see **Post-PR review** below).
 
 - **Clean code** — no dead code, no debug artifacts, no unnecessary complexity
 - **No over-engineering** — solve the problem at hand, not hypothetical future problems
@@ -100,6 +100,48 @@ Before creating or updating a PR, review the entire diff and verify:
 - **Clear architecture** — interfaces, packages, and responsibilities are well-defined and easy to follow
 - **Terminology** — no banned terms (see **Terminology** above)
 - **User docs** — updated or linked, or the PR says "No user docs impact" and why (see **Keep the user docs current** above)
+
+## Pre-PR review
+
+> **IMPORTANT — follow this exactly.** When the implementation is complete
+> and committed and you are about to open a PR:
+>
+> 1. **Review once.** Load `/lfx-skills:lfx-pre-pr-review` with the Skill
+>    tool and follow it: it tells you how to launch the reviewers. You run
+>    **one** review round of the whole branch and land **all accepted
+>    findings in exactly one fix commit** (none if there is nothing to fix).
+>    Do not work from memory: **load the skill before launching the
+>    reviewers**.
+> 2. **Preflight.** Run the `Preflight` checks below and make them pass. They
+>    are deterministic checks, not a review: fix what they report in its own
+>    commit(s), as many as it takes, and rerun them — never the reviewers.
+> 3. **Open the PR.** From then on there are **no local reviews of any
+>    kind** — iterate only on the PR's bot and human feedback, still running
+>    tests and checks. See **Post-PR review** below.
+
+- KB review skill: `none`
+- Preflight: the commands below, for each side the branch changes. They mirror `.github/workflows/ci-backend.yml` and `ci-frontend.yml`; update both together.
+  - `backend/`: `make license-check`, `make lint`, `make test`, `make build`, then the database suites, which CI runs on every backend change:
+    - `make test-integration` and `make test-e2e`, with `TEST_DATABASE_DSN` set. Both apply the migrations themselves.
+    - Then `python -m pytest -q` from `backend/db/scripts/`, with `MIGRATION_TEST_PG_DSN` set to the same database, which now has the migrations. Use a virtualenv with the `pytest`, `boto3` and `psycopg2-binary` versions pinned in `ci-backend.yml`. Without the DSN the database tests are skipped, not passed.
+  - `frontend/`: `pnpm lint`, `pnpm format:check`, `pnpm test`, `pnpm build`.
+  - Every branch: `git log --format='%h %G? %(trailers:key=Signed-off-by)' origin/main..HEAD` shows a good signature (`G`) and a sign-off on every commit.
+
+Point these DSNs at a throwaway local database, never a shared or port-forwarded one: the suites truncate its tables, and nothing checks the host first.
+
+If a check cannot run on your machine, say so in the PR description instead of reporting it as passed.
+
+## Post-PR review
+
+Once the PR exists, never run a local review of any kind (see **Pre-PR review** above). PR iteration uses Copilot and every other configured GitHub code-review agent/bot.
+
+1. After every push, wait for the configured GitHub reviewers to finish reviewing the current head, then enumerate every unresolved review thread. Collect compatible feedback into a batch rather than making one-comment-at-a-time commits.
+2. Work in an isolated background task when safe so the developer can continue. Never allow two writers to edit the same worktree or race commits or pushes; otherwise handle the feedback synchronously.
+3. Verify every finding against the current head, actual runtime/API contracts, repository guidance, and approved PR scope. Never assume a bot is correct and never silently ignore a finding.
+4. For a genuine in-scope issue, make the smallest focused fix and validate it. Otherwise, tell the developer why and post an evidence-backed rebuttal. Escalate architecture, security, ownership, and excluded-surface questions instead of guessing.
+5. Comment before resolving every thread. For a fix, cite the fix commit and validation evidence; for a rebuttal, give the reason and evidence. Every thread must end fixed-and-explained or rebutted-and-explained.
+6. Group compatible fixes into one signed/DCO commit, push, wait for reviews on the new head, and repeat until no unresolved actionable threads remain and required checks are green.
+7. Do not merge as part of this automated iteration. Merge only after a separate explicit human instruction.
 
 ## Status
 

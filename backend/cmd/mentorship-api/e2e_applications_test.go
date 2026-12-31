@@ -209,6 +209,38 @@ func TestE2EMenteeJourney(t *testing.T) {
 		anonymous().call(t, http.MethodPut, "/applications/"+app.ID+"/evaluation", map[string]any{"evaluation": "x"}).expect(http.StatusUnauthorized)
 	})
 
+	t.Run("mentee details", func(t *testing.T) {
+		path := "/applications/" + app.ID + "/mentee-details"
+		for _, reviewer := range []*actor{admin, mentor} {
+			var details struct {
+				UserID            string   `json:"user_id"`
+				Email             string   `json:"email"`
+				Introduction      string   `json:"introduction"`
+				Country           string   `json:"country"`
+				Skills            []string `json:"skills"`
+				HasPublicPage     bool     `json:"has_public_page"`
+				Note              string   `json:"note"`
+				OtherApplications []any    `json:"other_applications"`
+				Application       struct {
+					ID                string `json:"id"`
+					Status            string `json:"status"`
+					PrerequisitesDone bool   `json:"prerequisites_done"`
+				} `json:"application"`
+			}
+			reviewer.mustJSON(t, http.MethodGet, path, nil, http.StatusOK, &details)
+			if details.UserID != mentee.ID || details.Email != mentee.Email || details.Introduction != "Hi, I am mentee" || details.Country != "KE" ||
+				len(details.Skills) != 2 || details.HasPublicPage || details.Note != "Interview done" || len(details.OtherApplications) != 0 {
+				t.Fatalf("mentee details: %+v", details)
+			}
+			if details.Application.ID != app.ID || details.Application.Status != "pending" || !details.Application.PrerequisitesDone {
+				t.Fatalf("mentee details application: %+v", details.Application)
+			}
+		}
+		// Heimdall refuses the applicant and everyone else without reviewer; see ruleset_test.go.
+		anonymous().call(t, http.MethodGet, path, nil).expect(http.StatusUnauthorized)
+		admin.call(t, http.MethodGet, "/applications/00000000-0000-4000-8000-000000000000/mentee-details", nil).expect(http.StatusNotFound)
+	})
+
 	t.Run("program-level application views", func(t *testing.T) {
 		var rows struct {
 			Data []struct {

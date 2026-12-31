@@ -245,6 +245,20 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
     expect(status).toBe('accepted');
   });
 
+  let menteeTwoPublicPage = '';
+  await test.step('1.12 MENTEE_2 has a public page while accepted', async () => {
+    await expect(async () => {
+      const response = await adminB.request.get(
+        `${env.publicUrl}/api/programs/${programB}/mentees`,
+      );
+      expect(response.status()).toBe(200);
+      const [mentee] = (await response.json()) as { id: string }[];
+      expect(mentee, 'program B mentee').toBeDefined();
+      menteeTwoPublicPage = `${env.publicUrl}/api/mentees/${mentee!.id}`;
+      expect((await adminB.request.get(menteeTwoPublicPage)).status()).toBe(200);
+    }).toPass({ timeout: 180_000 });
+  });
+
   await test.step('ADMIN_B ends the mentorship as Dropped out, with an additional note', async () => {
     await endMentorship(adminB, programB, menteeTwoAppB, END_REASONS.droppedOut, DROP_NOTE);
     const { status, note } = await adminApplication(adminB.request, programB, menteeTwoAppB);
@@ -254,6 +268,12 @@ test('program journey: enroll to graduation', async ({ asUser }) => {
       ['Withdrawn by admin', END_REASONS.adminWithdrawn.reason],
       ['Dropped out', `${END_REASONS.droppedOut.reason} ${DROP_NOTE}`],
     ]);
+  });
+
+  await test.step('1.12 MENTEE_2, declined by A and dropped out of B, has no public page', async () => {
+    await expect(async () => {
+      expect((await adminB.request.get(menteeTwoPublicPage)).status()).toBe(404);
+    }).toPass({ timeout: 180_000 });
   });
 
   await test.step('MENTEE_2 sees the mentorship as Dropped out in Past Applications', async () => {

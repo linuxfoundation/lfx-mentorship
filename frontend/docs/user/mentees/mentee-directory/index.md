@@ -2,7 +2,7 @@
 title: Mentee Directory
 description: Browse LFX Mentorship mentees and read their public profiles.
 tags: [mentees, directory, profiles, graduated]
-last_updated: 2026-10-26
+last_updated: 2026-12-30
 display_order: 3
 intercom_collection: LFX Mentorship
 ---
@@ -11,7 +11,7 @@ The mentee directory is the public list of everyone taking part in, or graduated
 
 ## Before you begin
 
-No sign-in is required. A mentee appears here once they join a program; a mentee profile alone does not list you.
+No sign-in is required. A mentee appears here, and has a public page, once a program accepts them. Creating a mentee profile or applying to a program does not make you public.
 
 ## Steps
 

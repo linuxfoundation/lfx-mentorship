@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/google/uuid"
@@ -84,6 +85,9 @@ func (s *UserProfileService) Create(ctx context.Context, input models.UserProfil
 	if err := s.validateCreateInput(ctx, input, true); err != nil {
 		return nil, err
 	}
+	if err := validateProfileLinks(input.ProfileLinks, nil); err != nil {
+		return nil, err
+	}
 	if input.ID == "" {
 		input.ID = uuid.New().String()
 	}
@@ -106,6 +110,15 @@ func (s *UserProfileService) Upsert(ctx context.Context, input models.UserProfil
 		return nil, false, err
 	}
 	if err := s.validateCreateInput(ctx, input, false); err != nil {
+		return nil, false, err
+	}
+	if err := validateProfileLinks(input.ProfileLinks, func() (json.RawMessage, error) {
+		profiles, _, err := s.repo.List(ctx, models.UserProfileFilter{UserID: input.UserID, ProfileType: input.ProfileType, Limit: 1})
+		if err != nil || len(profiles) == 0 {
+			return nil, err
+		}
+		return profiles[0].ProfileLinks, nil
+	}); err != nil {
 		return nil, false, err
 	}
 	if input.ID == "" {
@@ -180,6 +193,44 @@ func withoutResumeLink(profileLinks json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(links)
 }
 
+// profileLinkKeys are the profile_links keys that the public pages and Mentee details link to.
+var profileLinkKeys = []string{"linkedinProfileLink", "githubProfileLink"}
+
+// validateProfileLinks requires each link in profileLinks to be blank or a web address (see
+// models.ProfileLinkURL). An invalid link that the profile already holds is let through, so a client
+// that sends the stored links back can still save. stored reads those links, and is nil for a new
+// profile; it is called only when a link is invalid.
+func validateProfileLinks(profileLinks json.RawMessage, stored func() (json.RawMessage, error)) error {
+	if len(profileLinks) == 0 {
+		return nil
+	}
+	var links map[string]any
+	if err := json.Unmarshal(profileLinks, &links); err != nil {
+		return fmt.Errorf("%w: profile_links must be an object", domain.ErrInvalidInput)
+	}
+	var current map[string]any
+	for _, key := range profileLinkKeys {
+		link, isString := links[key].(string)
+		if links[key] == nil || (isString && (strings.TrimSpace(link) == "" || models.ProfileLinkURL(link) != "")) {
+			continue
+		}
+		if stored != nil && current == nil {
+			raw, err := stored()
+			if err != nil {
+				return fmt.Errorf("get stored profile links: %w", err)
+			}
+			if len(raw) > 0 {
+				// A stored value that is not an object holds no links to compare with.
+				_ = json.Unmarshal(raw, &current)
+			}
+		}
+		if held, ok := current[key]; !ok || !reflect.DeepEqual(held, links[key]) {
+			return fmt.Errorf("%w: profile_links.%s must be an http(s) address, such as https://example.org/name", domain.ErrInvalidInput, key)
+		}
+	}
+	return nil
+}
+
 // skillSetLists are the skill_set keys holding skill names; the public mentee and
 // mentor directories read skills.
 var skillSetLists = []string{"skills", "improvementSkills"}
@@ -229,6 +280,15 @@ func (s *UserProfileService) Update(ctx context.Context, id string, input models
 	}
 	var err error
 	if input.ProfileLinks, err = withoutResumeLink(input.ProfileLinks); err != nil {
+		return nil, err
+	}
+	if err := validateProfileLinks(input.ProfileLinks, func() (json.RawMessage, error) {
+		profile, err := s.repo.GetByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return profile.ProfileLinks, nil
+	}); err != nil {
 		return nil, err
 	}
 	p, err := s.repo.Update(ctx, id, input)

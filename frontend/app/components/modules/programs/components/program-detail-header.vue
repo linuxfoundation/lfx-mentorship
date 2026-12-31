@@ -152,7 +152,14 @@ SPDX-License-Identifier: MIT
             data-testid="program-detail-stipend"
           >
             <dt class="text-xxs text-neutral-500">Stipend</dt>
-            <dd class="text-xs text-neutral-900">Amount determined by mentee location</dd>
+            <dd class="text-xs text-neutral-900">
+              Amount determined by
+              <NuxtLink
+                :to="AppRoute.StipendAmounts"
+                class="text-brand-500 hover:underline"
+                >mentee location</NuxtLink
+              >
+            </dd>
           </div>
         </dl>
         <lfx-button
