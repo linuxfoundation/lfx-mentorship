@@ -116,6 +116,7 @@ flowchart LR
     fgasync -->|"writes tuples"| openfga
     api -->|"NATS JetStream lfx.index.*,<br/>service token in the message"| indexer
     api -.->|"audited index messages,<br/>Heimdall-issued service token"| indexer
+    api -.->|"HTTP in cluster, Kubernetes<br/>service-account token"| heimdall
     indexer -->|"search documents"| query
     ssui -.->|"HTTPS, user's access token,<br/>list reads"| heimdall
     heimdall -.->|"HTTP, Heimdall-signed JWT,<br/>results filtered by OpenFGA"| query
@@ -162,7 +163,8 @@ The service has no webhooks and consumes no events today.
 | fga-sync | Publishes access tuples | NATS JetStream `lfx.fga-sync.update_access`, `.delete_access`, `.member_put`, `.member_remove` | No client credential | Exists |
 | fga-sync | Asks whether a user holds a relation | NATS request/reply `lfx.access_check.request`, `lfx.access_check.read_tuples` | No client credential | Exists |
 | indexer-service | Publishes search documents | NATS JetStream `lfx.index.mentorship_program`, `lfx.index.mentorship_application`, `lfx.index.mentorship_task` | A service token in each message | Exists |
-| indexer-service | Publishes the change history of programs, terms and members | NATS JetStream, audited index messages | A Heimdall-issued token for `lfx-mentorship@clients`, read from a mounted file. What issues and refreshes it is not agreed yet | Planned |
+| indexer-service | Publishes the change history of programs, terms and members | NATS JetStream, audited index messages | A short-lived Heimdall-issued token for `lfx-mentorship@clients` (see the next row) | Planned |
+| Heimdall | Gets the service token that the relays present to indexer-service | HTTP, in cluster | The pod's Kubernetes service-account token. A platform rule maps that service account to the principal `lfx-mentorship@clients` and one audience, and denies a service account that is not listed. The rule is not shipped ([lfx-v2-helm#199](https://github.com/linuxfoundation/lfx-v2-helm/pull/199)) | Planned |
 | project-service | Reads the slug, name and logo of a program's project, and a project's sub-projects | NATS request/reply `lfx.projects-api.get_slug`, `.get_name`, `.get_logo`, `.list_projects` | No client credential | Exists |
 | auth-service | Looks up one LF account by username or by verified email | NATS request/reply `lfx.auth-service.user_metadata.read`, `.user_emails.read`, `.email_to_username` | No client credential | Exists |
 | email-service | Sends every email | NATS request/reply `lfx.email-service.send_email` | No client credential | Exists |
@@ -307,7 +309,7 @@ Paths are under `/mentorship/v1`. Each rule checks one relation on the object na
 | A project's programs: `GET /projects/{uid}/programs` | Signed in | `mentorship_program_creator` on the project |
 | Read an application and its tasks | Signed in | `auditor` on the application |
 | Withdraw, reapply, contact the program's admins and mentors | Signed in | `mentee` on the application |
-| Add a task, write a note or an evaluation | Signed in | `reviewer` on the application |
+| Add a task, write a note or an evaluation, read the mentee's details: `GET /applications/{id}/mentee-details` | Signed in | `reviewer` on the application |
 | Accept, decline or remove an application | Signed in | `manager` on the application |
 | Read a task, download its file | Signed in | `auditor` on the task |
 | Edit, review or delete a task | Signed in | `manager` on the task |
@@ -348,6 +350,12 @@ the sub-projects are not in it. Planned: the list moves to query-service, which 
 program by the caller's relations, and this check is removed
 ([#541](https://github.com/linuxfoundation/lfx-mentorship/issues/541)).
 
+`GET /applications/{id}/mentee-details` is checked for `reviewer` on the one application in the
+URL. Its response also lists the same mentee's applications to other programs: the program's
+name, the status, the date, and whether the prerequisite tasks are done. The gateway does not
+check those applications, and the service returns them to every reviewer of the first one. A
+note or an evaluation from another program is never returned.
+
 ### Lists
 
 Platform rule: a service serves single objects, and lists come from query-service, which filters
@@ -357,7 +365,7 @@ every result by the caller's OpenFGA relations.
 |---|---|---|
 | Public lists: programs, the catalog, mentors, mentees, totals, and the public parts of a program page | This service | Exists, and stays. They are an exception: every row is public, so there is nothing for OpenFGA to filter; the catalog is sorted by term dates that are computed at read time; and moving them would put mentee and mentor profiles into the platform-wide search index |
 | Lists under one program or application that the gateway has already checked: applications, tasks, past mentees, members, terms | This service | Exists. Planned: query-service |
-| The caller's own lists: `/me/applications`, `/me/programs`, `/me/mentor-programs`, `/me/program-memberships` | This service | Exists. Planned: query-service, using the caller's direct grants |
+| The caller's own lists: `/me/applications`, `/me/programs`, `/me/mentor-programs`, `/me/program-memberships` | This service | Exists. Planned: query-service. The method is not settled: only approved members hold a grant, so a list built from the caller's direct grants would miss invited, requested, declined and withdrawn memberships ([#541](https://github.com/linuxfoundation/lfx-mentorship/issues/541)) |
 | A project's programs | This service | Exists. Planned: query-service |
 
 Indexed resource types, published by this service today:
@@ -406,11 +414,14 @@ IDs in index documents.
 | None | Crowdfunding API, Heimdall JWKS, Datadog agent | Public or in-cluster reads and telemetry | — | — |
 
 The planned change history relay will present a Heimdall-issued token for
-`lfx-mentorship@clients`, which it reads from a mounted file at each delivery. Nothing on the
-platform issues such a token today; what issues and refreshes it is being agreed with the platform
-team in [#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506). The service will not
-hold the Heimdall signing key. Once the token exists, the search document relay presents it too,
-and `INDEXER_SERVICE_TOKEN` is removed.
+`lfx-mentorship@clients`. Nothing on the platform issues such a token today. The platform team's
+open proposal is one Heimdall rule that exchanges a service's Kubernetes service-account token
+for a short-lived Heimdall JWT, with the principal and the audience fixed per service account
+([lfx-v2-helm#199](https://github.com/linuxfoundation/lfx-v2-helm/pull/199)). The relay will ask for
+a new token when the old one expires, so no long-lived token is stored
+([#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506)). The service will not hold
+the Heimdall signing key. Once the token exists, the search document relay presents it too, and
+`INDEXER_SERVICE_TOKEN` is removed.
 
 ## Flows
 
@@ -529,7 +540,7 @@ sequenceDiagram
     H->>API: forward if the admin holds writer on the program
     API->>AS: find the LF account, if there is one
     API->>API: store the invitation, status invited
-    API-)E: email with Accept, Decline and View links
+    API-)E: email with one link to accept or decline in Self Serve
     E-)M: email
     M->>SS: open the link and sign in
     SS->>H: POST /mentor-invites/{token}/accept, with the invitee's token
@@ -549,7 +560,7 @@ sequenceDiagram
 | Recipient binding | The caller must be signed in. For an account invitation, the caller must be the user named in the link. For an email invitation, auth-service must confirm that the invited address is a verified address of the caller's LF account |
 | A leaked link | A caller who is not signed in gets `401` at the gateway. Anyone signed in as someone else gets `403` and learns nothing. The link is not a credential: it works only together with the invitee's own sign-in |
 | Expiry | None. The link works only while the invitation is open. After an accept, a decline, a revoke or a removal it answers `400` |
-| Revocation | The Program Admin revokes or removes the invitation, and the link stops working because the invitation is closed. The link itself is not cancelled: it signs only the program and the invitee, so it works again if the admin invites the same person again. Rotating `MENTOR_INVITE_SECRET` voids every link at once |
+| Revocation | The Program Admin revokes or removes the invitation, and the link stops working because the invitation is closed. The link itself is not cancelled. An account invitation's link signs the program and the user, so it works again whenever the admin invites the same person again. An email invitation's link signs the invitation's row: it works again when the admin invites the address again after a revoke or a decline, and it stays dead after a removal, because the new invitation is a new row. Rotating `MENTOR_INVITE_SECRET` voids every link at once |
 | Who can send | A caller with `writer` on a published program. A program is published only after LF staff approve it |
 | Limits on sending | One open invitation per person or address per program. Every email goes through email-service at a capped send rate and is copied to a staff inbox. Inviting again resends the email. There is no cooldown on that, and no cap on how many people one program invites. This is an accepted risk: only a Program Admin of a program that LF staff approved can send, the email is a fixed template, and it names the admin who sent it. The contact form and the completion letter do have a cooldown, because any mentee can use them |
 | Finding the invitee | Today the picker (`GET /programs/{id}/mentor-candidates`, `writer` on a published program) returns the LF username, name and picture of Mentorship users whose name or username matches, and of the LF account whose username or verified email is exactly the search text. The first part reaches every Mentorship user, applicants included. The second tells an admin whether an LF account exists. Planned ([#540](https://github.com/linuxfoundation/lfx-mentorship/issues/540)): the picker searches only the public mentor directory; for anyone else the admin invites an exact email address or LF username and learns about the account only from the invitation itself |
@@ -663,7 +674,7 @@ Platform capabilities and how Mentorship uses them:
 | auth-service | Used for LF account lookups |
 | Platform resource history | Planned for the program change history. Mentorship adds no audit table to read from and no list route |
 | Platform object storage | Used: private buckets, uploads through the API, CloudFront only for public files |
-| invite-service | Not used. It sends its own email with one link and has no decline. A mentor invitation carries Accept, Decline and View links, and most invitees already have an LF account |
+| invite-service | Not used. It sends its own email and has no decline. A mentor invitation can be accepted or declined, its state is a row in the program's member list, and most invitees already have an LF account |
 
 ## Planned changes
 
@@ -677,6 +688,6 @@ Platform capabilities and how Mentorship uses them:
 | The mentor picker searches only the public mentor directory | [#540](https://github.com/linuxfoundation/lfx-mentorship/issues/540) |
 | The logo upload is checked at the gateway | [#394](https://github.com/linuxfoundation/lfx-mentorship/issues/394) |
 | Public program responses no longer carry the submitter's LF username | [#553](https://github.com/linuxfoundation/lfx-mentorship/issues/553) |
-| A Heimdall-issued service token replaces `INDEXER_SERVICE_TOKEN` | [#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506) delivers the token |
+| A Heimdall-issued service token replaces `INDEXER_SERVICE_TOKEN` | [#506](https://github.com/linuxfoundation/lfx-mentorship/issues/506), once the platform's service-token rule ships ([lfx-v2-helm#199](https://github.com/linuxfoundation/lfx-v2-helm/pull/199)) |
 | The binary refuses the local authentication bypass when Heimdall validation is configured | [#225](https://github.com/linuxfoundation/lfx-mentorship/issues/225) |
 | API paths move to entity names at the API root | Not scheduled |
