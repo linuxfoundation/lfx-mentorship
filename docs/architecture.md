@@ -351,11 +351,26 @@ the sub-projects are not in it. Planned: the list moves to query-service, which 
 program by the caller's relations, and this check is removed
 ([#541](https://github.com/linuxfoundation/lfx-mentorship/issues/541)).
 
-`GET /applications/{id}/mentee-details` is checked for `reviewer` on the one application in the
-URL. Its response also lists the same mentee's applications to other programs: the program's
-name, the status, the date, and whether the prerequisite tasks are done. The gateway does not
-check those applications, and the service returns them to every reviewer of the first one. A
-note or an evaluation from another program is never returned.
+Two responses also list a mentee's applications to other programs, which the gateway does not
+check:
+
+- `GET /applications/{id}/mentee-details` is checked for `reviewer` on the one application in the
+  URL. Its response lists the same mentee's applications to other programs, in every status: the
+  program's name, the status, the date, and whether the prerequisite tasks are done.
+- `GET /programs/{id}/applications` is checked for `manager` on the program. Each row lists the
+  applicant's applications to other programs that are pending, accepted or ended: the program's
+  name and the status. Declined and withdrawn ones are left out.
+
+The service returns these lists to every caller who passes the check on the first application
+or program. A note or an evaluation from another program is never returned. This is an exception
+to checking every entity under its own permission, and it is a product decision: the people who
+review a mentee see where else that mentee applied. The Mentorship product manager approved it
+on 2026-12-28, in the story that added the mentee details and kept the list in the applicant
+rows ([#556](https://github.com/linuxfoundation/lfx-mentorship/issues/556)). The mentee profile
+form tells mentees that the Program Admins and mentors of the programs they apply to see the
+other programs they applied to. Self Serve cannot build the lists from routes that each check
+their own application: a reviewer holds no relation on an application to a program they do not
+manage or mentor.
 
 ### Lists
 
