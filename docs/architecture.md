@@ -203,8 +203,9 @@ and the old pods keep serving. Crowdfunding deploys the same way.
 3. Heimdall checks the route's rule against OpenFGA (next section).
 4. Heimdall signs a new JWT for this service and forwards the request. The `principal` claim is
    the user's LF username. The user's Auth0 token stops at Heimdall.
-5. The API validates that JWT. For a human caller it then finds the caller's `users` row by LF
-   username and answers `401` when there is none. `PUT /mentorship/v1/me` creates the row; Self
+5. The API validates that JWT. On a route that needs a signed-in user it then finds the
+   caller's `users` row by LF username and answers `401` when there is none. Public routes skip
+   that lookup, and a machine client has no row. `PUT /mentorship/v1/me` creates the row; Self
    Serve calls it once per login.
 
 **The interim path skips steps 1 to 4.** The public site's server calls the API's Kubernetes
@@ -478,8 +479,8 @@ Rules:
   and ignores a tuple that is already there.
 - **Late events.** A retry never replays an old payload. A marker retried after a later removal
   sends the state with the removal applied, so a retry cannot give back access that was taken
-  away. A change that arrives while a marker is being sent leaves the marker in place for another
-  pass.
+  away. The one exception is the stalled relay described under concurrent writes below. A change
+  that arrives while a marker is being sent leaves the marker in place for another pass.
 - **Deletes.** Deleting a program, application or task queues `delete_access` for it and for
   every application and task beneath it, plus an index delete. The marker keeps the object's key
   after the row is gone.
@@ -494,15 +495,21 @@ Rules:
   markers. Once JetStream has acknowledged a message, redelivery is the stream's job, and the
   order in which documents are applied is indexer-service's. Without the service token the relay
   sends nothing and the documents wait.
-- **Concurrent writes and old values.** Each marker and each document row is unique per object
-  and carries a generation number that every change raises. Relays in different pods claim rows
-  with `FOR UPDATE SKIP LOCKED`, so two relays do not send the same row at once. After a publish,
-  the relay clears the row only if the generation is still the one it claimed. If a change landed
-  in between, the row stays queued and the next pass sends the newer state, so an older value is
-  followed by the newer one and never the other way round. One gap remains. A relay that claims a
-  row and then stalls for more than five minutes loses its claim to another relay. If it wakes up
-  and publishes anyway, its older message can arrive after the newer one. Nothing detects this;
-  the next change to that object corrects it.
+- **Concurrent writes and old values.** A document row is unique per object. Access markers are
+  of two kinds: one per object for a whole-object change, and one per object, relation and LF
+  username for a membership change, so several markers can wait for one program. Every row
+  carries a generation number that each change raises. Relays in different pods claim rows with
+  `FOR UPDATE SKIP LOCKED`, so two relays do not send the same row at once. For access markers a
+  relay also takes a lock per object, skips an object that already has a marker in flight, and
+  takes one marker per object in a batch, so two messages about one object are never sent at the
+  same time. After a publish, the relay clears the row only if the generation is still the one
+  it claimed. If a change landed in between, the row stays queued and the next pass sends the
+  newer state, so an older value is followed by the newer one and never the other way round. One
+  gap remains. A relay that claims a row and then stalls for more than five minutes loses its
+  claim to another relay. If it wakes up and publishes anyway, its older message can arrive
+  after the newer one. For a search document that means stale data. For access it can put back
+  a tuple that a later change removed. Nothing detects this; the next change to that object
+  corrects it.
 - **Delay.** Tuples and documents arrive after the API has answered, usually within seconds. To
   keep the next request from being denied, the API waits up to 10 seconds after it creates a
   program or an application, until fga-sync reports the creator's tuple, and then answers. If the
