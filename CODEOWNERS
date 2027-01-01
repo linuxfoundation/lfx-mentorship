@@ -1,1 +1,9 @@
-* @linuxfoundation/lfx-mentorship
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+
+*                 @linuxfoundation/lfx-mentorship
+
+# docs/architecture.md describes how Mentorship fits into the LFX platform and
+# is owned by the architecture review team. This overrides the * rule above.
+# The other documents under docs/ stay with the mentorship team.
+/docs/architecture.md  @linuxfoundation/lfx-architecture-team
